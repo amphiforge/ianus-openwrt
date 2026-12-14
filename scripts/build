@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'HELP'
+Usage: scripts/build --list
+       scripts/build MODEL [--preflight] [--jobs N] [--work-dir DIR]
+
+Build and verify a router image. Use --list to find your model and revision.
+--preflight checks the host and paths without downloading or building.
+--jobs sets the number of parallel build jobs (default: 1).
+--work-dir sets the parent directory for buildroot/ and output/.
+See the README for host setup.
+HELP
+}
+
+fail() {
+    printf 'Ianus build: %s\n' "$*" >&2
+    exit 2
+}
+
+case "${1:---help}" in
+    --help|-h) usage; exit 0 ;;
+    --list)
+        [[ $# == 1 ]] || fail '--list takes no arguments'
+        printf '%s\t%s\n' ax55-eu-v1 'TP-Link Archer AX55 EU v1'
+        printf '%s\t%s\n' c6u-eu-v1 'TP-Link Archer C6U EU v1'
+        exit 0
+        ;;
+    ax55-eu-v1) model=$1; recipe=ax55; shift ;;
+    c6u-eu-v1) model=$1; recipe=c6u; shift ;;
+    *) fail "unknown model '$1'; run scripts/build --list" ;;
+esac
+
+jobs=1
+work_dir=
+preflight=no
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --preflight) preflight=yes; shift ;;
+        --jobs)
+            [[ ${2:-} =~ ^[1-9][0-9]*$ ]] || fail '--jobs requires a positive integer'
+            jobs=$2
+            shift 2
+            ;;
+        --work-dir)
+            [[ -n ${2:-} && $2 != -* ]] || fail '--work-dir requires a directory'
+            work_dir=$2
+            shift 2
+            ;;
+        *) fail "unknown option '$1'; run scripts/build --help" ;;
+    esac
+done
+
+[[ $(uname -s) == Linux && $(uname -m) == aarch64 && $EUID -ne 0 ]] ||
+    fail "$model requires Linux ARM64 (aarch64) and a non-root user; see the README"
+
+missing=()
+for tool in git realpath flock patch make sha256sum "${CC:-cc}" cmake python3 fdtget unsquashfs; do
+    command -v "$tool" >/dev/null || missing+=("$tool")
+done
+if [[ ${#missing[@]} -gt 0 ]]; then
+    fail "missing tools: ${missing[*]}; see the README for environment setup"
+fi
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' ||
+    fail 'Python 3.11 or newer is required for offline verification'
+
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+revision=source
+if [[ -e "$repo/.git" ]]; then
+    revision=$(git -C "$repo" rev-parse --short=12 HEAD)
+fi
+[[ -x "$repo/scripts/build-$recipe" && -r "$repo/scripts/verify-$recipe.py" ]] ||
+    fail "missing build or verification script for $model"
+work_dir=$(realpath -m -- "${work_dir:-$repo/.work/builds/$model/$revision}")
+[[ $repo != *[[:space:]]* && $work_dir != *[[:space:]]* ]] ||
+    fail 'use source and build paths without whitespace'
+for directory in "$work_dir" "$work_dir/buildroot"; do
+    [[ ! -e "$directory" || -d "$directory" ]] || fail "expected a directory at $directory"
+done
+output=$work_dir/output
+[[ ! -e "$output" && ! -L "$output" ]] ||
+    fail "output already exists at $output; use a new --work-dir to build again"
+
+printf 'Model: %s\nRevision: %s\nBuildroot: %s\nOutput: %s\n' \
+    "$model" "$revision" "$work_dir/buildroot" "$output"
+if [[ $preflight == yes ]]; then
+    printf '%s\n' 'Host preflight passed. OpenWrt checks its remaining prerequisites during setup.'
+    exit 0
+fi
+
+"$repo/scripts/test-host"
+"$repo/scripts/build-$recipe" "$work_dir/buildroot" "$output" "$jobs"
+python3 "$repo/scripts/verify-$recipe.py" "$output"
+printf 'Verified firmware export: %s\n' "$output"

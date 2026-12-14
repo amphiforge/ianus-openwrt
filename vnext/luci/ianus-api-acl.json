@@ -1,0 +1,7 @@
+{
+  "luci-app-ianus-vnext": {
+    "description": "Access Ianus configuration through the authenticated LuCI API",
+    "read": {"ianus-api": ["status", "result", "import-policy", "events"]},
+    "write": {"ianus-api": ["command"]}
+  }
+}

@@ -1,0 +1,38 @@
+schema_version: 1
+id: c6u-eu-v1
+vendor: tp-link
+model: TP-Link Archer C6U
+hardware_revision: "EU v1"
+status: experimental
+uses_profile: v1-split-routing
+
+openwrt:
+  version: "25.12.5"
+  revision: r33051-f5dae5ece4
+  target: ramips/mt7621
+  profile: tplink_archer-c6u-v1
+  arch_packages: mipsel_24kc
+  supported_devices:
+    - "tplink,archer-c6u-v1"
+  build_method: buildroot
+
+artifacts:
+  image_prefix: openwrt-ianus-c6u-eu-v1-ramips-mt7621-tplink_archer-c6u-v1
+  image_type: sysupgrade
+  # 25.12.5 DTS firmware partition at 0x040000, IMAGE_SIZE = 15744k.
+  slot_size_bytes: 16121856
+
+resources:
+  flash_bytes: 16777216
+  ram_bytes: 134217728
+  # 32 original files at 128 KiB plus one replacement. Measure filesystem
+  # overhead, registry, other writes and free space on the actual device.
+  profile_peak_payload_bytes: 4325376
+
+support:
+  mode: absent
+  transport: none
+
+notes:
+  install_path: "Reset-only sysupgrade candidate. Device transitions and recovery require separate verification."
+  runtime_lineage: "Ianus v1 controller and executor from package ianus-vnext."

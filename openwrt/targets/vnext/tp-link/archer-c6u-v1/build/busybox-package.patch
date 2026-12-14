@@ -1,0 +1,26 @@
+--- a/Makefile
++++ b/Makefile
+@@ -7,5 +7,5 @@
+ PKG_NAME:=busybox
+ PKG_VERSION:=1.37.0
+-PKG_RELEASE:=6
++PKG_RELEASE:=7
+ PKG_FLAGS:=essential
+ 
+@@ -128,4 +128,10 @@
+ endif
+ 
++# Stage the NTP history provider after the OpenWrt 25.12.5 patch stack.
++define Build/Prepare
++	$(call Build/Prepare/Default)
++	$(SHELL) "$(IANUS_V1_SOURCE_ROOT)/openwrt/targets/vnext/tp-link/archer-c6u-v1/build/prepare-busybox.sh" "$(PKG_BUILD_DIR)" "$(IANUS_V1_SOURCE_ROOT)"
++endef
++
+ define Build/Configure
+ 	rm -f $(PKG_BUILD_DIR)/.config
+@@ -163,4 +169,5 @@
+ ifneq ($(CONFIG_BUSYBOX_$(BUSYBOX_SYM)_NTPD),)
+ 	$(INSTALL_BIN) ./files/sysntpd $(1)/etc/init.d/sysntpd
++	$(SHELL) "$(IANUS_V1_SOURCE_ROOT)/openwrt/feeds/ianus/ianus-vnext-ntp/prepare-sysntpd.sh" "$(1)/etc/init.d/sysntpd" "$(IANUS_V1_SOURCE_ROOT)"
+ 	$(INSTALL_BIN) ./files/ntpd-hotplug $(1)/usr/sbin/ntpd-hotplug
+ 	$(INSTALL_DIR) $(1)/etc/capabilities $(1)/usr/share/acl.d

@@ -1,0 +1,10 @@
+# Additional AX55 image packages. Read with packages.generated.txt.
+ianus-vnext-fw4
+ianus-vnext-ru
+getrandom
+luci
+luci-ssl
+luci-app-package-manager
+ppp
+ppp-mod-pppoe
+wpad-basic-mbedtls

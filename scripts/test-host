@@ -1,0 +1,50 @@
+#!/bin/sh
+set -eu
+
+repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$repo"
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/ianus-host.XXXXXX")
+trap 'rm -rf -- "$scratch"' 0
+trap 'exit 1' HUP INT TERM
+cc=${CC:-cc}
+
+build_core_test() {
+    module=$1
+    shift
+    "$cc" -std=c17 -O2 -Wall -Wextra -Werror -I vnext/core \
+        "vnext/tests/test_${module}_vnext.c" "vnext/core/ianus_${module}_vnext.c" \
+        "$@" -o "$scratch/$module"
+}
+
+build_core_test registry_metadata
+"$scratch/registry_metadata"
+build_core_test awg_profile
+"$scratch/awg_profile"
+build_core_test awg_selection vnext/core/ianus_registry_metadata_vnext.c
+"$scratch/awg_selection"
+build_core_test ru
+"$scratch/ru" vnext/datasets/ru-ipv4.txt
+
+"$cc" -std=c17 -O2 -Wall -Wextra -Werror -pthread -I vnext/core -I vnext/adapters/openwrt \
+    vnext/tests/test_event_journal_vnext.c vnext/adapters/openwrt/ianus_event_journal_vnext.c \
+    -o "$scratch/event-journal"
+"$scratch/event-journal"
+
+"$cc" -std=c17 -O2 -Wall -Wextra -Werror vnext/tests/test_ntp_history_vnext.c -o "$scratch/ntp-history"
+"$scratch/ntp-history"
+
+sh openwrt/feeds/ianus/ianus-v1/prepare-jansson.sh \
+    vendor/jansson/source.tar.gz.b64 vendor/jansson/ianus.patch "$scratch/jansson"
+if ! cmake -S "$scratch/jansson" -B "$scratch/jansson-build" \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DJANSSON_BUILD_SHARED_LIBS=OFF \
+    -DJANSSON_BUILD_DOCS=OFF -DJANSSON_EXAMPLES=OFF -DJANSSON_WITHOUT_TESTS=ON \
+    > "$scratch/jansson-build.log" 2>&1 ||
+   ! cmake --build "$scratch/jansson-build" --target jansson >> "$scratch/jansson-build.log" 2>&1; then
+    cat "$scratch/jansson-build.log" >&2
+    exit 1
+fi
+"$cc" -std=c17 -O2 -Wall -Wextra -Werror -pthread -I "$scratch/jansson-build/include" \
+    vnext/tests/test_executor_status_vnext.c vnext/adapters/openwrt/ianus_executor_status_vnext.c \
+    "$scratch/jansson-build/lib/libjansson.a" -o "$scratch/executor_status"
+"$scratch/executor_status"
+printf '%s\n' 'Ianus host tests passed (7 suites).'

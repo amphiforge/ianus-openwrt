@@ -1,0 +1,30 @@
+{
+  "ianus-api": {
+    "action": {
+      "type": "function",
+      "module": "ianus_api_vnext",
+      "function": "dispatch"
+    },
+    "auth": {
+      "methods": ["cookie:sysauth_https", "cookie:sysauth_http"],
+      "login": false
+    },
+    "cors": false,
+    "depends": {"acl": ["luci-app-ianus-vnext"]},
+    "firstchild_ineligible": true
+  },
+  "ianus-api/*": {
+    "action": {
+      "type": "function",
+      "module": "ianus_api_vnext",
+      "function": "dispatch"
+    },
+    "auth": {
+      "methods": ["cookie:sysauth_https", "cookie:sysauth_http"],
+      "login": false
+    },
+    "cors": false,
+    "depends": {"acl": ["luci-app-ianus-vnext"]},
+    "firstchild_ineligible": true
+  }
+}

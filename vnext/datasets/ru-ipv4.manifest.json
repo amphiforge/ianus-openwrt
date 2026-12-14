@@ -1,0 +1,16 @@
+{
+  "schema": "ianus-bundled-ru-ipv4-v1",
+  "source": "https://github.com/ipverse/country-ip-blocks",
+  "version": "20261201-0230",
+  "revision": "a12449ba7e6a8eef88fde48b934a70b77789689a",
+  "source_path": "country/ru/ipv4-aggregated.txt",
+  "source_sha256": "b818cd9635cb51192c4d767621c1ccce309e53c58fc422c2ace0b9bbdb9044a0",
+  "license": "CC0-1.0",
+  "file": "ru-ipv4.txt",
+  "format": "Canonical ASCII IPv4 CIDR in numeric order, LF per prefix",
+  "meaning": "Administrative RIR delegation to RU in the selected snapshot",
+  "prefixes": 8691,
+  "addresses": 45278784,
+  "bytes": 135822,
+  "sha256": "4da1f3882b270c090034762cb2ebe967c9bc593164eb5bb76433eda623b1dd61"
+}

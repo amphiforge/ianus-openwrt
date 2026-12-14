@@ -1,0 +1,17 @@
+#!/bin/sh
+
+# Ianus binds DNS policy to one native dnsmasq instance. Preserve the stock
+# DHCP sections and LAN settings supplied by the target.
+dhcp=$(uci show dhcp) || exit 1
+instances=$(printf '%s\n' "$dhcp" | sed -n '/^dhcp\.[^.]*=dnsmasq$/p')
+case "$instances" in
+	''|*'
+'*) exit 1 ;;
+esac
+
+/usr/libexec/ianus-vnext/registry-init || exit 1
+[ "$instances" = dhcp.ianus=dnsmasq ] || uci rename 'dhcp.@dnsmasq[0]=ianus' || exit 1
+uci set 'dhcp.ianus.localuse=1' &&
+	uci set 'dhcp.ianus.confdir=/tmp/ianus-vnext/dns.d' &&
+	uci set 'dhcp.ianus.noresolv=1' &&
+	uci commit dhcp

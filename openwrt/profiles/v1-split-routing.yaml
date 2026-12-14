@@ -1,0 +1,22 @@
+profile: v1-split-routing
+schema_version: 1
+
+# Ianus v1 uses the vNext controller and its executor. AWG owns the tunnel.
+required_packages:
+  - ianus-vnext
+  - amneziawg-tools
+  - kmod-amneziawg
+  - dnsmasq
+  - firewall4
+  - nftables-json
+  - ip-full
+
+runtime:
+  authority: ianus-vnext-controller
+  bounded_one_shot_helpers: true
+  dns: "One native dnsmasq instance with upstreams managed by Ianus"
+  time: "BusyBox sysntpd with Ianus NTP history"
+
+generated_outputs:
+  packages: packages.generated.txt
+  config_seed: config.generated.seed

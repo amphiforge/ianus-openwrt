@@ -1,0 +1,88 @@
+#!/bin/sh
+
+set +x
+umask 077
+
+log_wifi_failure() {
+	logger -t ianus-firstboot 'Initial Wi-Fi setup did not finish. Review wireless settings through LuCI or SSH over Ethernet.'
+}
+
+shared_wireless_delta_empty() {
+	local delta=/tmp/.uci/wireless
+	[ ! -L "$delta" ] &&
+		{ [ ! -e "$delta" ] || { [ -f "$delta" ] && [ ! -s "$delta" ]; }; }
+}
+
+stock_wifi() {
+	local radio iface
+
+	# A normal reboot, replay after a completed commit, or a changed native
+	# configuration must not replace an existing AP or Wi-Fi password.
+	for radio in radio0 radio1; do
+		iface="wireless.default_$radio"
+		[ "$(uci -q get "wireless.$radio")" = wifi-device ] || return 1
+		[ "$(uci -q get "$iface")" = wifi-iface ] || return 1
+		[ "$(uci -q get "$iface.device")" = "$radio" ] || return 1
+		[ "$(uci -q get "$iface.mode")" = ap ] || return 1
+		[ "$(uci -q get "$iface.network")" = lan ] || return 1
+		[ "$(uci -q get "$iface.ssid")" = OpenWrt ] || return 1
+		[ "$(uci -q get "$iface.encryption")" = none ] || return 1
+		[ "$(uci -q get "$iface.disabled")" = 1 ] || return 1
+		[ -z "$(uci -q get "$iface.key")" ] || return 1
+	done
+}
+
+verify_wifi() {
+	local radio iface
+	for radio in radio0 radio1; do
+		iface="wireless.default_$radio"
+		[ "$(uci -q "$@" get "$iface.ssid")" = "$ssid" ] || return 1
+		[ "$(uci -q "$@" get "$iface.key")" = "$wifi_key" ] || return 1
+		[ "$(uci -q "$@" get "$iface.encryption")" = 'sae-mixed+ccmp' ] || return 1
+		[ "$(uci -q "$@" get "$iface.ieee80211w")" = 1 ] || return 1
+		[ "$(uci -q "$@" get "$iface.wps_pushbutton")" = 0 ] || return 1
+		[ "$(uci -q "$@" get "$iface.disabled")" = 0 ] || return 1
+	done
+}
+
+provision_wifi() {
+	[ "$(board_name)" = 'tplink,archer-ax55-v1' ] || return 1
+	shared_wireless_delta_empty && stock_wifi || return 1
+
+	staging=$(mktemp -d /tmp/ianus-ax55-wifi.XXXXXX) || return 1
+	trap 'rm -rf "$staging"' EXIT
+	timeout -s KILL 10 getrandom 14 > "$staging/random" || return 1
+	symbols=$(hexdump -v -e '1/1 "%u\n"' "$staging/random" | awk '
+		BEGIN { alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" }
+		/^[0-9]+$/ && $1 <= 255 { printf "%s", substr(alphabet, $1 % 32 + 1, 1) }
+	')
+	[ "${#symbols}" -eq 14 ] || return 1
+	ssid="ins-${symbols%????????}"
+	wifi_key="${symbols#??????}"
+
+	# UCI -t selects a private savedir and still permits a real commit.
+	for radio in radio0 radio1; do
+		iface="wireless.default_$radio"
+		uci -q -t "$staging" batch >/dev/null 2>&1 <<-EOF || return 1
+			set $iface.ssid='$ssid'
+			set $iface.key='$wifi_key'
+			set $iface.encryption='sae-mixed+ccmp'
+			set $iface.ieee80211w='1'
+			set $iface.wps_pushbutton='0'
+			set $iface.disabled='0'
+		EOF
+	done
+	verify_wifi -t "$staging" || return 1
+	stock_wifi && shared_wireless_delta_empty || return 1
+	uci -q -t "$staging" commit wireless || return 1
+
+	# Check the committed package without any staged changes in view.
+	shared_wireless_delta_empty && verify_wifi && shared_wireless_delta_empty
+}
+
+. /lib/functions.sh
+
+provision_wifi || log_wifi_failure
+# Consume the first-boot attempt even on refusal. Repair is manual; the
+# native UCI defaults runner would otherwise replay the attempt on reboot.
+exit 0

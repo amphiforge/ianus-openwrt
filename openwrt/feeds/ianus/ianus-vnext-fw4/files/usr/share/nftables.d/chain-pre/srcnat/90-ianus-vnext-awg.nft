@@ -1,0 +1,1 @@
+meta nfproto ipv4 meta mark & 0xffff000f == 0x23110002 meta iif . meta oif . meta oifname @ianus_vnext_awg_lease counter masquerade comment "ianus-vnext awg lease nat"

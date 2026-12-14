@@ -1,0 +1,13 @@
+{
+  "admin/services/ianus-vnext": {
+    "title": "Ianus",
+    "order": 60,
+    "action": {
+      "type": "view",
+      "path": "ianus-vnext"
+    },
+    "depends": {
+      "acl": ["luci-app-ianus-vnext"]
+    }
+  }
+}

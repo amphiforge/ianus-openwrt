@@ -1,0 +1,9 @@
+# Base package selection for the AX55 image. See packages.target.txt for additions.
+ianus-vnext
+amneziawg-tools
+kmod-amneziawg
+wireguard-tools
+dnsmasq
+firewall4
+nftables-json
+ip-full

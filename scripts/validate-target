@@ -1,0 +1,117 @@
+#!/bin/sh
+set -eu
+
+usage() {
+  echo "usage: scripts/validate-target <target-dir>" >&2
+  exit 2
+}
+
+[ "$#" -eq 1 ] || usage
+
+target_dir=$1
+target_yaml="$target_dir/target.yaml"
+
+[ -d "$target_dir" ] || {
+  echo "error: target directory does not exist: $target_dir" >&2
+  exit 1
+}
+
+[ -f "$target_yaml" ] || {
+  echo "skip: $target_dir has no target.yaml; target is not migrated to the canonical contract"
+  exit 0
+}
+
+errors=0
+
+fail() {
+  echo "error: $*" >&2
+  errors=$((errors + 1))
+}
+
+value() {
+  key=$1
+  awk -F': *' -v key="$key" '
+    $1 == key {
+      val=$2
+      gsub(/^"/, "", val)
+      gsub(/"$/, "", val)
+      print val
+      exit
+    }
+  ' "$target_yaml"
+}
+
+nested_value() {
+  section=$1
+  key=$2
+  awk -F': *' -v section="$section" -v key="$key" '
+    $1 == section { in_section = 1; next }
+    in_section && /^[^ ]/ { in_section = 0 }
+    in_section && $1 == "  " key {
+      val=$2
+      gsub(/^"/, "", val)
+      gsub(/"$/, "", val)
+      print val
+      exit
+    }
+  ' "$target_yaml"
+}
+
+for key in schema_version id vendor model status uses_profile; do
+  [ -n "$(value "$key")" ] || fail "target.yaml must declare $key"
+done
+
+for key in version target profile build_method; do
+  [ -n "$(nested_value openwrt "$key")" ] || fail "target.yaml must declare openwrt.$key"
+done
+
+support_mode=$(nested_value support mode)
+if [ "$support_mode" = managed ]; then
+  [ -n "$(nested_value support transport)" ] || fail "managed target must declare support.transport"
+  [ -n "$(nested_value support client_build)" ] || fail "managed target must declare support.client_build"
+  [ -n "$(nested_value support managed_overlay)" ] || fail "managed target must declare support.managed_overlay"
+fi
+
+uses_profile=$(value uses_profile)
+profile_yaml="openwrt/profiles/$uses_profile.yaml"
+
+if [ -n "$uses_profile" ] && [ ! -f "$profile_yaml" ]; then
+  fail "profile does not exist: $profile_yaml"
+fi
+
+if [ -f "$profile_yaml" ]; then
+  profile_name=$(awk -F': *' '$1 == "profile" { print $2; exit }' "$profile_yaml" | tr -d '"')
+  [ "$profile_name" = "$uses_profile" ] || fail "uses_profile does not match profile name in $profile_yaml"
+
+  packages_file="$target_dir/packages.generated.txt"
+  if [ -f "$packages_file" ]; then
+    awk '
+      /^required_packages:/ { in_packages = 1; next }
+      in_packages && /^[^ ]/ { in_packages = 0 }
+      in_packages && /^  - / {
+        sub(/^  - /, "")
+        print
+      }
+    ' "$profile_yaml" | while IFS= read -r package_name; do
+      [ -z "$package_name" ] && continue
+      if ! grep -qx "$package_name" "$packages_file"; then
+        echo "error: $packages_file is missing required package: $package_name" >&2
+        exit 1
+      fi
+    done || errors=$((errors + 1))
+  else
+    fail "missing generated package list: $packages_file; run scripts/render-openwrt-target $target_dir"
+  fi
+
+  config_file="$target_dir/config.generated.seed"
+  if [ ! -f "$config_file" ]; then
+    fail "missing generated config seed: $config_file; run scripts/render-openwrt-target $target_dir"
+  fi
+fi
+
+if [ "$errors" -gt 0 ]; then
+  echo "validation failed for $target_dir" >&2
+  exit 1
+fi
+
+echo "validation passed for $target_dir"

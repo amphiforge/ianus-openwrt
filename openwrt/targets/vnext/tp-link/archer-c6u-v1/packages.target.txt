@@ -1,0 +1,28 @@
+# Ianus v1 integration and built-in RU data.
+ianus-vnext-fw4
+ianus-vnext-ru
+
+# First boot, local administration and Wi-Fi.
+getrandom
+dropbear
+luci
+luci-ssl
+luci-app-package-manager
+rpcd-mod-rpcsys
+wpad-basic-mbedtls
+
+# Offline WAN setup through LuCI and netifd.
+luci-proto-ppp
+ppp
+ppp-mod-pppoe
+ppp-mod-pppol2tp
+ppp-mod-pptp
+resolveip
+xl2tpd
+
+# Device/tplink_archer-c6u-v1 in ramips/image/mt7621.mk.
+kmod-mt7603
+kmod-mt7615e
+kmod-mt7663-firmware-ap
+kmod-usb3
+kmod-usb-ledtrig-usbport

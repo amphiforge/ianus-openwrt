@@ -1,0 +1,11 @@
+#!/bin/sh
+
+. /lib/functions/uci-defaults.sh
+
+[ "$(board_name)" = 'tplink,archer-ax55-v1' ] || exit 0
+
+board_config_update
+ucidef_set_interface lan ipaddr '192.168.77.1' netmask '255.255.255.0'
+# Configure the initial administrator password verifier.
+ucidef_set_root_password_hash '$6$ianusax55v1$pqEPk5MkAOnc.AWjE7PTWMPe.30em6UT9uIChPtGRBZyrLeHQkkK3gKkQs6mZAyTvFRLgQa9lNOhd5rduWRaX1'
+board_config_flush

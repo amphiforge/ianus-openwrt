@@ -1,0 +1,3 @@
+set ianus_vnext_awg_lease {
+    typeof meta iif . meta oif . meta oifname
+}

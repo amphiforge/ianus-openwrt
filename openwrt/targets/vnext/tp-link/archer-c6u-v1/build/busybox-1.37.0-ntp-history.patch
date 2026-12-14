@@ -1,0 +1,96 @@
+--- a/networking/ntpd.c
++++ b/networking/ntpd.c
+@@ -70,5 +70,5 @@
+ //applet:IF_NTPD(APPLET(ntpd, BB_DIR_USR_SBIN, BB_SUID_DROP))
+ 
+-//kbuild:lib-$(CONFIG_NTPD) += ntpd.o
++//kbuild:lib-$(CONFIG_NTPD) += ntpd.o ianus_ntp_history_vnext.o
+ 
+ //usage:#define ntpd_trivial_usage
+@@ -107,4 +107,5 @@
+ 
+ #include "libbb.h"
++#include "ianus_ntp_history_vnext.h"
+ #include <math.h>
+ #include <netinet/ip.h> /* For IPTOS_DSCP_AF21 definition */
+@@ -1050,4 +1051,5 @@
+ 	tvn.tv_usec = (dtime - tvn.tv_sec) * 1000000;
+ 	xsettimeofday(&tvn);
++	ianus_ntp_history_provider_note(IANUS_NTP_HISTORY_STEP, 0, 0);
+ 
+ 	VERB2 {
+@@ -1742,4 +1744,5 @@
+ 	//tmx.maxerror = (uint32_t)((sys_rootdelay / 2 + sys_rootdisp) * 1e6);
+ 	rc = adjtimex(&tmx);
++	ianus_ntp_history_provider_note(IANUS_NTP_HISTORY_CORRECTION, rc, tmx.status);
+ 	if (rc < 0)
+ 		bb_simple_perror_msg_and_die("adjtimex");
+@@ -2486,9 +2489,11 @@
+ 
+ 	ntp_init(argv);
++	ianus_ntp_history_provider_start();
++	ianus_ntp_history_provider_enable_wan_ready();
+ 
+ 	/* If ENABLE_FEATURE_NTPD_SERVER, + 1 for listen_fd: */
+ 	cnt = G.peer_cnt + ENABLE_FEATURE_NTPD_SERVER;
+ 	idx2peer = xzalloc(sizeof(idx2peer[0]) * cnt);
+-	pfd = xzalloc(sizeof(pfd[0]) * cnt);
++	pfd = xzalloc(sizeof(pfd[0]) * (cnt + 1));
+ 
+ 	/* Countdown: we never sync before we sent INITIAL_SAMPLES+1
+@@ -2506,6 +2511,8 @@
+ 		int nfds, timeout;
+ 		double nextaction;
++		bool expedite_dns = false;
+ 
+ 		/* Nothing between here and poll() blocks for any significant time */
++		ianus_ntp_history_provider_begin_poll();
+ 
+ 		nextaction = G.last_script_run + (11*60);
+@@ -2578,5 +2585,5 @@
+ 				 * reduces clutter in logs.
+ 				 */
+-				nfds = poll(pfd, i, 1000);
++				nfds = ianus_ntp_history_provider_poll(pfd, i, 1000);
+ 				if (nfds != 0)
+ 					goto did_poll;
+@@ -2586,7 +2593,15 @@
+ 			bb_error_msg("poll:%us sockets:%u interval:%us", timeout, i, 1 << G.poll_exp);
+ 		}
+-		nfds = poll(pfd, i, timeout * 1000);
++		nfds = ianus_ntp_history_provider_poll(pfd, i, timeout * 1000);
+  did_poll:
+ 		gettime1900d(); /* sets G.cur_time */
++		if (nfds == IANUS_NTP_HISTORY_CONTROL_ONLY) {
++			expedite_dns = !bb_got_signal && ianus_ntp_history_provider_take_wan_ready();
++			/* Ordinary history reads cannot advance native timers. */
++			if (!expedite_dns &&
++			    !(G.cur_time >= nextaction || G.cur_time - G.last_script_run > 11*60))
++				continue;
++			nfds = 0;
++		}
+ 		if (nfds <= 0) {
+ 			double ct;
+@@ -2607,8 +2622,12 @@
+ 			 * "request-reply" packet round trip.
+ 			 */
++ resolve_due_peers:
++			/* WAN readiness also enters this path after handling ready replies. */
+ 			dns_error = 0;
+ 			ct = G.cur_time;
+ 			for (item = G.ntp_peers; item != NULL; item = item->link) {
+ 				peer_t *p = (peer_t *) item->data;
++				if (expedite_dns && !p->p_lsa && p->next_action_time > ct)
++					p->next_action_time = ct;
+ 				if (p->next_action_time <= ct && !p->p_lsa) {
+ 					/* This can take up to ~10 sec per each DNS query */
+@@ -2656,4 +2675,9 @@
+ 				gettime1900d(); /* sets G.cur_time */
+ 			}
++		}
++
++		if (!bb_got_signal && ianus_ntp_history_provider_take_wan_ready()) {
++			expedite_dns = true;
++			goto resolve_due_peers;
+ 		}
+ 

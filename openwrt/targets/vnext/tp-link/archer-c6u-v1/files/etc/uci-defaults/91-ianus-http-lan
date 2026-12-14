@@ -1,0 +1,10 @@
+#!/bin/sh
+
+# Enable both HTTP and HTTPS on the initial LAN.
+# The stock firewall continues to control access from WAN and WAN6.
+uci -q set uhttpd.main.redirect_https='0' || exit 1
+if ! uci -q get uhttpd.main.listen_https >/dev/null; then
+	uci -q add_list uhttpd.main.listen_https='0.0.0.0:443' || exit 1
+	uci -q add_list uhttpd.main.listen_https='[::]:443' || exit 1
+fi
+uci -q commit uhttpd || exit 1

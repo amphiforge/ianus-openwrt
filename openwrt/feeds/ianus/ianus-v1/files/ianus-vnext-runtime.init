@@ -1,0 +1,58 @@
+#!/bin/sh /etc/rc.common
+
+# dnsmasq starts at 19 and mounts the existing confdir in its jail.
+START=18
+
+private_directory() {
+	local metadata
+	[ ! -L "$1" ] || return 1
+	[ -d "$1" ] || mkdir -m 0700 "$1" || return 1
+	metadata=$(LC_ALL=C ls -ldn "$1") || return 1
+	printf '%s\n' "$metadata" | awk '
+		NR == 1 && $1 == "drwx------" && $3 == "0" { valid = 1 }
+		END { exit !(NR == 1 && valid) }
+	'
+}
+
+initialize_public_dns_fallback() {
+	local setting=$1/direct-public-dns-fallback enabled=0 staged result=0
+	[ ! -L "$setting" ] || return 1
+	[ ! -f "$setting" ] || return 0
+
+	# Freeze the boot choice so an executor restart can prove the same policy.
+	if config_load ianus; then
+		config_get enabled dns public_fallback 0
+	fi
+	if [ "$enabled" != 1 ] || ! /usr/sbin/dnsmasq --test -C /dev/stdin >/dev/null 2>&1 <<'EOF'
+no-resolv
+strict-order
+fast-dns-retry=500,8000
+ordered-failover
+EOF
+	then
+		enabled=0
+	fi
+
+	staged=$(mktemp "$1/.direct-public-dns-fallback.XXXXXX") || return 1
+	printf '%s\n' "$enabled" >"$staged" && ln "$staged" "$setting" || result=1
+	rm -f "$staged" || result=1
+	return "$result"
+}
+
+start() {
+	local runtime=/tmp/ianus-vnext directory policy staged result=0
+	for directory in "$runtime" "$runtime/inbox" "$runtime/capture" "$runtime/dns.d"; do
+		private_directory "$directory" || return 1
+	done
+	initialize_public_dns_fallback "$runtime" || return 1
+
+	policy=$runtime/dns.d/policy.conf
+	[ ! -L "$policy" ] || return 1
+	[ ! -f "$policy" ] || return 0
+	staged=$(mktemp "$runtime/.boot-policy.XXXXXX") || return 1
+	# This is the controller's typed cold-boot policy before a WAN observation.
+	printf '%s\n' no-resolv no-poll >"$staged" &&
+		chmod 0644 "$staged" && ln "$staged" "$policy" || result=1
+	rm -f "$staged" || result=1
+	return "$result"
+}

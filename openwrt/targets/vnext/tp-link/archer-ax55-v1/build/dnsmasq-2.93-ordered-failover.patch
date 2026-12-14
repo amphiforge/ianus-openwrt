@@ -1,0 +1,387 @@
+--- a/src/dnsmasq.h
++++ b/src/dnsmasq.h
+@@ -297,5 +297,6 @@
+ #define OPT_LOG_ONLY_FAILED  78
+ #define OPT_LOG_MALLOC     79
+-#define OPT_LAST           80
++#define OPT_ORDERED_FAILOVER 80
++#define OPT_LAST           81
+ 
+ #define OPTION_BITS (sizeof(unsigned int)*8)
+@@ -815,4 +816,5 @@
+   time_t time;
+   u32 forward_timestamp;
++  u32 ordered_started, ordered_sent;
+   int forward_delay;
+   struct blockdata *stash; /* saved query or saved reply, whilst we validate */
+--- a/src/option.c
++++ b/src/option.c
+@@ -202,4 +202,5 @@
+ #define LOPT_SPLIT_RELAY   390
+ #define LOPT_LOG_MALLOC    391
++#define LOPT_ORDERED_FAILOVER 392
+ 
+ #ifdef HAVE_GETOPT_LONG
+@@ -399,4 +400,5 @@
+     { "port-limit", 1, 0, LOPT_RANDPORT_LIM },
+     { "fast-dns-retry", 2, 0, LOPT_FAST_RETRY },
++    { "ordered-failover", 0, 0, LOPT_ORDERED_FAILOVER },
+     { "use-stale-cache", 2, 0 , LOPT_STALE_CACHE },
+     { "no-ident", 0, 0, LOPT_NO_IDENT },
+@@ -613,4 +615,5 @@
+   { LOPT_MAX_PROCS, ARG_ONE, "<integer>", gettext_noop("Maximum number of concurrent tcp connections."), NULL },
+   { LOPT_LOG_MALLOC, OPT_LOG_MALLOC, NULL, gettext_noop("Log memory allocation for debugging."), NULL },
++  { LOPT_ORDERED_FAILOVER, OPT_ORDERED_FAILOVER, NULL, gettext_noop("Try upstreams in strict order with bounded retries."), NULL },
+   { 0, 0, NULL, NULL, NULL }
+ }; 
+@@ -6094,4 +6097,10 @@
+     one_file(CONFFILE, LOPT_CONF_OPT);
+ 
++  if (option_bool(OPT_ORDERED_FAILOVER) &&
++      (!option_bool(OPT_ORDER) || option_bool(OPT_ALL_SERVERS) ||
++       daemon->fast_retry_timeout <= 0 || daemon->fast_retry_timeout > TIMEOUT ||
++       daemon->fast_retry_time <= 0 || daemon->fast_retry_time >= daemon->fast_retry_timeout * 1000))
++    die(_("ordered-failover requires strict-order and a finite fast-dns-retry without all-servers"), NULL, EC_BADCONF);
++
+   /* Add TXT records if wanted */
+ #ifndef NO_ID
+--- a/src/forward.c
++++ b/src/forward.c
+@@ -162,4 +162,55 @@
+   
+   return 0;
++}
++
++/* The stock millisecond clock is wall time. Use intervals on the monotonic
++   clock so NTP correction cannot extend an ordered failover budget. */
++static u32 ordered_now(void)
++{
++  struct timespec now;
++  if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
++    return 0;
++  return (u32)now.tv_sec * 1000u + now.tv_nsec / 1000000u;
++}
++
++static unsigned int ordered_remaining(u32 started, unsigned int budget)
++{
++  u32 now = ordered_now();
++  u32 elapsed = now - started;
++  return now && started && elapsed < budget ? budget - elapsed : 0;
++}
++
++static int ordered_udp(const struct frec *forward)
++{
++  return option_bool(OPT_ORDERED_FAILOVER) &&
++    !(forward->flags & (FREC_DNSKEY_QUERY | FREC_DS_QUERY));
++}
++
++static unsigned int ordered_query_budget(void)
++{
++  return daemon->fast_retry_timeout * 1000u;
++}
++
++static int failover_rcode(const struct dns_header *header)
++{
++  return RCODE(header) == REFUSED || RCODE(header) == SERVFAIL;
++}
++
++static void ordered_udp_fail(time_t now, struct frec *forward)
++{
++  struct dns_header *header = (struct dns_header *)daemon->packet;
++  unsigned char *question = (unsigned char *)(header + 1);
++  blockdata_retrieve(forward->stash, forward->stash_len, header);
++  /* Restore the exact original question before sending to the coalesced clients. */
++  if (!extract_name(header, forward->stash_len, &question, (char *)&forward->frec_src.encode_bitmap, EXTR_NAME_FLIP, 4))
++    {
++      free_frec(forward);
++      return;
++    }
++  header->hb3 = (header->hb3 & ~(HB3_AA | HB3_TC)) | HB3_QR;
++  header->hb4 = (header->hb4 & ~HB4_AD) | HB4_RA;
++  header->ancount = header->nscount = header->arcount = 0;
++  SET_RCODE(header, SERVFAIL);
++  return_reply(now, forward, header, question + 4 - (unsigned char *)header, STAT_OK);
+ }
+ 
+@@ -323,4 +374,8 @@
+ 	}
+       
++      /* Ordered attempts are advanced by our own timer or a current upstream
++         error. Client retransmissions share the original transaction. */
++      if (ordered_udp(forward))
++        return;
+       /* use our id when resending */
+       header->id = ntohs(forward->new_id);
+@@ -487,5 +542,5 @@
+ 	      start = forward->sentto->arrayposn;
+ 	      
+-	      if (option_bool(OPT_ORDER) && !fast_retry)
++	      if (option_bool(OPT_ORDER) && (!fast_retry || ordered_udp(forward)))
+ 		{
+ 		  /* In strict order mode, there must be a server later in the list
+@@ -497,5 +552,13 @@
+ 		     applied in the later case. For client retries,
+ 		     keep trying the last server.. */
+-		  if (++start == last)
++		  if (ordered_udp(forward))
++		    {
++		      if (++start >= last || !ordered_remaining(forward->ordered_started, ordered_query_budget()))
++		        {
++		          ordered_udp_fail(now, forward);
++		          return;
++		        }
++		    }
++		  else if (++start == last)
+ 		    {
+ 		      if (old_reply)
+@@ -579,7 +642,15 @@
+       daemon->metrics[METRIC_DNS_QUERIES_FORWARDED]++;
+       forward->forward_timestamp = dnsmasq_milliseconds();
++      if (ordered_udp(forward))
++        forward->ordered_sent = ordered_now();
+       return;
+     }
+   
++  if (ordered_udp(forward))
++    {
++      ordered_udp_fail(now, forward);
++      return;
++    }
++
+   /* could not send on, prepare to return */ 
+   header->id = htons(forward->frec_src.orig_id);
+@@ -623,4 +694,29 @@
+ }
+ 
++static int ordered_udp_retry(time_t now, struct frec *forward)
++{
++  unsigned int remaining = ordered_remaining(forward->ordered_started, ordered_query_budget());
++  unsigned int interval = daemon->fast_retry_time;
++  unsigned int next = ordered_remaining(forward->ordered_sent, interval);
++  if (!remaining)
++    {
++      ordered_udp_fail(now, forward);
++      return -1;
++    }
++  if (!next)
++    {
++      struct dns_header *header = (struct dns_header *)daemon->packet;
++      daemon->srv_save = NULL;
++      blockdata_retrieve(forward->stash, forward->stash_len, header);
++      daemon->log_display_id = forward->frec_src.log_id;
++      daemon->log_source_addr = NULL;
++      forward_query(-1, NULL, NULL, 0, header, forward->stash_len, 0, now, forward, 0, 1);
++      if (!forward->sentto)
++        return -1;
++      next = interval;
++    }
++  return remaining < next ? remaining : next;
++}
++
+ /* Check if any frecs need to do a retry, and action that if so. 
+    Return time in milliseconds until he next retry will be required,
+@@ -636,5 +732,5 @@
+       
+       for (f = daemon->frec_list; f; f = f->next)
+-	if (f->sentto && difftime(now, f->time) < daemon->fast_retry_timeout)
++	if (f->sentto && (ordered_udp(f) || difftime(now, f->time) < daemon->fast_retry_timeout))
+ 	  {
+ #ifdef HAVE_DNSSEC
+@@ -642,4 +738,11 @@
+ 	      continue;
+ #endif
++	    if (ordered_udp(f))
++	      {
++	        int next = ordered_udp_retry(now, f);
++	        if (next >= 0 && (ret == -1 || next < ret))
++	          ret = next;
++	        continue;
++	      }
+ 	    /* t is milliseconds since last query sent. */ 
+ 	    int to_run, t = (int)(millis - f->forward_timestamp);
+@@ -1223,4 +1326,7 @@
+ 
+   server = daemon->serverarray[c];
++  /* Packets from a previous ordered attempt cannot move the current cursor. */
++  if (ordered_udp(forward) && server != forward->sentto)
++    return;
+ 
+   if (RCODE(header) != REFUSED)
+@@ -1253,5 +1359,11 @@
+ #endif
+       
+-  if ((RCODE(header) == REFUSED || RCODE(header) == SERVFAIL) && forward->forwardall == 0)
++  if (ordered_udp(forward) && !ordered_remaining(forward->ordered_started, ordered_query_budget()))
++    {
++      ordered_udp_fail(now, forward);
++      return;
++    }
++
++  if (failover_rcode(header) && forward->forwardall == 0)
+     /* for broken servers, attempt to send to another one. */
+     {
+@@ -2032,4 +2144,58 @@
+ 
+  
++/* Ordered TCP uses one interval per peer, including connect and both halves
++   of the DNS framing. Per-system-call timeouts let a slow reader extend it. */
++static int ordered_tcp_wait(int fd, short events, u32 started, unsigned int budget)
++{
++  struct pollfd descriptor = { .fd = fd, .events = events };
++  unsigned int left;
++  while ((left = ordered_remaining(started, budget)))
++    {
++      int ready = poll(&descriptor, 1, left);
++      if (ready != -1 || errno != EINTR)
++        return ready > 0 && (descriptor.revents & events) && ordered_remaining(started, budget);
++    }
++  return 0;
++}
++
++static int ordered_tcp_connect(struct server *serv, u32 started, unsigned int budget)
++{
++  int status;
++  socklen_t size = sizeof(status);
++  if (!fix_fd(serv->tcpfd) || !ordered_remaining(started, budget))
++    return 0;
++  if (connect(serv->tcpfd, &serv->addr.sa, sa_len(&serv->addr)) == 0)
++    return 1;
++  return errno == EINPROGRESS && ordered_tcp_wait(serv->tcpfd, POLLOUT, started, budget) &&
++    getsockopt(serv->tcpfd, SOL_SOCKET, SO_ERROR, &status, &size) == 0 && status == 0;
++}
++
++static int ordered_tcp_io(int fd, const struct iovec *buffers, int count, int reading, u32 started, unsigned int budget)
++{
++  struct iovec pending[2]; /* the length word and packet are the largest operation */
++  struct iovec *part = pending;
++  memcpy(pending, buffers, count * sizeof(*buffers));
++  while (count && ordered_tcp_wait(fd, reading ? POLLIN : POLLOUT, started, budget))
++    {
++      ssize_t n = reading ? readv(fd, part, count) : writev(fd, part, count);
++      if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK))
++        continue;
++      if (n <= 0)
++        return 0;
++      while (count && (size_t)n >= part->iov_len)
++        {
++          n -= part->iov_len;
++          part++;
++          count--;
++        }
++      if (count)
++        {
++          part->iov_base = (char *)part->iov_base + n;
++          part->iov_len -= n;
++        }
++    }
++  return count == 0 && ordered_remaining(started, budget);
++}
++
+ /* Send query in header, qsize to a server determined by first,last,start and
+    get the reply into the buffer passed by outbuff. Return reply size. */
+@@ -2038,4 +2204,7 @@
+ {
+   int firstsendto = -1;
++  int ordered = option_bool(OPT_ORDERED_FAILOVER);
++  u32 query_started = ordered ? ordered_now() : 0;
++  u16 query_id = header->id;
+   u16 length;
+   unsigned int rsize = 0;
+@@ -2068,4 +2237,11 @@
+       int data_sent = 0, fatal = 0;
+       struct server *serv;
++      u32 peer_started = ordered ? ordered_now() : 0;
++      unsigned int budget = ordered ? ordered_remaining(query_started, ordered_query_budget()) : 0;
++      if (ordered && !budget)
++        break;
++      /* Ten upstreams including the WAN reserve fit in the 8s budget. */
++      if (budget > 750u)
++        budget = 750u;
+ 
+       if (firstsendto == -1)
+@@ -2103,4 +2279,11 @@
+ 	    }
+ 
++          if (ordered)
++            {
++              if (!ordered_tcp_connect(serv, peer_started, budget))
++                goto failed;
++            }
++          else
++            {
+ #if defined(SO_SNDTIMEO) && defined(SO_RCVTIMEO)
+ 	  /* TCP connections by default take ages to time out.
+@@ -2135,15 +2318,6 @@
+ 	     trying again in non-FASTOPEN mode. */
+ 	  if (fatal || (!data_sent && connect(serv->tcpfd, &serv->addr.sa, sa_len(&serv->addr)) == -1))
+-	    {
+-	      int port;
+-	      
+-	    failed:
+-	      port = prettyprint_addr(&serv->addr, daemon->addrbuff);
+-	      my_syslog(LOG_DEBUG|MS_DEBUG, _("TCP connection failed to %s#%d"), daemon->addrbuff, port);
+-
+-	      close(serv->tcpfd);
+-	      serv->tcpfd = -1;
+-	      continue;
+-	    }
++	    goto failed;
++            }
+ 	  
+ 	  daemon->serverarray[first]->last_server = start;
+@@ -2153,5 +2327,16 @@
+       /* We use the _ONCE variant of read_write() here because we've set a timeout on the tcp socket
+ 	 and wish to abort if the whole data is not read/written within the timeout. */      
+-      if ((!data_sent && !read_writev(serv->tcpfd, sendio, 2, RW_WRITE_ONCE)) ||
++      if (ordered)
++        {
++          struct iovec size_word = { .iov_base = &length, .iov_len = sizeof(length) };
++          if (!ordered_tcp_io(serv->tcpfd, sendio, 2, 0, peer_started, budget) ||
++              !ordered_tcp_io(serv->tcpfd, &size_word, 1, 1, peer_started, budget) ||
++              (rsize = ntohs(length)) < sizeof(struct dns_header) || !expand_buf(recvbuff, rsize))
++            goto failed;
++          struct iovec body = { .iov_base = recvbuff->iov_base, .iov_len = rsize };
++          if (!ordered_tcp_io(serv->tcpfd, &body, 1, 1, peer_started, budget))
++            goto failed;
++        }
++      else if ((!data_sent && !read_writev(serv->tcpfd, sendio, 2, RW_WRITE_ONCE)) ||
+ 	  !read_write(serv->tcpfd, (unsigned char *)&length, sizeof(length), RW_READ_ONCE) ||
+ 	  !expand_buf(recvbuff, (rsize = ntohs(length))) ||
+@@ -2170,6 +2355,5 @@
+ 	    goto failed;
+ 	}
+-      else
+-	{
++      {
+ 	  /* If the question section of the reply doesn't match the question we sent, then
+ 	     someone might be attempting to insert bogus values into the cache by 
+@@ -2187,10 +2371,20 @@
+ 	  if (type != rtype || class != rclass)
+ 	    continue;
+-	}
+-      
++          if (ordered && (header->id != query_id || failover_rcode(header)))
++            goto failed;
++      }
++
+       serv->flags |= SERV_GOT_TCP;
+       
+       *servp = serv;
+       return rsize;
++
++    failed:
++      {
++        int port = prettyprint_addr(&serv->addr, daemon->addrbuff);
++        my_syslog(LOG_DEBUG|MS_DEBUG, _("TCP connection failed to %s#%d"), daemon->addrbuff, port);
++        close(serv->tcpfd);
++        serv->tcpfd = -1;
++      }
+     }
+   
+@@ -3203,4 +3397,6 @@
+       target->time = now;
+       target->forward_delay = daemon->fast_retry_time;
++      if (option_bool(OPT_ORDERED_FAILOVER))
++        target->ordered_started = ordered_now();
+ #ifdef HAVE_DNSSEC
+       target->uid = next_uid++;

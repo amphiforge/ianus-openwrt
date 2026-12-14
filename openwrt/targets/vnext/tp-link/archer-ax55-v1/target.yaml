@@ -1,0 +1,29 @@
+schema_version: 1
+id: ax55-eu-v1
+vendor: tp-link
+model: TP-Link Archer AX55
+hardware_revision: "EU v1"
+# This status describes the published sources. Verify each built image separately.
+status: stable
+
+openwrt:
+  version: "SNAPSHOT r38511-6bd48701ef"
+  target: qualcommax/ipq50xx
+  profile: tplink_archer-ax55-v1
+  arch_packages: aarch64_cortex-a53
+  supported_devices:
+    - "tplink,archer-ax55-v1"
+  build_method: buildroot
+
+artifacts:
+  image_prefix: openwrt-ianus-ax55-eu-v1-qualcommax-ipq50xx-tplink_archer-ax55-v1
+  image_type: sysupgrade
+  slot_size_bytes: 44040192
+
+support:
+  mode: absent
+  transport: none
+
+notes:
+  install_path: "Reset-only update from compatible OpenWrt."
+  runtime_lineage: "Ianus v1 controller and executor from package ianus-vnext."

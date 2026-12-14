@@ -1,0 +1,6 @@
+# OpenWrt target selection for TP-Link Archer AX55 EU v1.
+# This seed is intentionally minimal; full .config expansion belongs to the OpenWrt build.
+CONFIG_TARGET_qualcommax=y
+CONFIG_TARGET_qualcommax_ipq50xx=y
+CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_tplink_archer-ax55-v1=y
+CONFIG_TARGET_DEVICE_qualcommax_ipq50xx_DEVICE_tplink_archer-ax55-v1=y

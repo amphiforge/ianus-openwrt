@@ -1,0 +1,43 @@
+--- a/sysntpd
++++ b/sysntpd
+@@ -38,6 +38,32 @@
+ 		'use_dhcp:bool:1'
+ }
+ 
++ianus_ntp_history_mount() {
++	local history=/tmp/ianus-ntp uid gid
++
++	[ "$(id -u)" = 0 ] || return 1
++	uid=$(id -u ntp 2>/dev/null) || return 1
++	gid=$(awk -F: '$1 == "ntp" { gid = $3; count++ }
++		END { if (count != 1) exit 1; print gid }' /etc/group) || return 1
++	case "$uid" in ''|*[!0-9]*) return 1 ;; esac
++	case "$gid" in ''|*[!0-9]*) return 1 ;; esac
++	[ "$uid" -gt 0 ] && [ "$gid" -gt 0 ] || return 1
++
++	# A root-owned sticky or private parent protects the new root-owned
++	# directory until its one ownership transfer. Never repair old paths.
++	LC_ALL=C ls -ldn /tmp 2>/dev/null | awk '
++		NR == 1 && $3 == 0 && $4 == 0 &&
++		($1 == "drwxrwxrwt" || $1 == "drwx------" || $1 == "drwxr-xr-x") { safe = 1 }
++		END { exit !safe }' || return 1
++	if mkdir -m 0700 "$history" 2>/dev/null; then
++		chown -h "$uid:$gid" "$history" 2>/dev/null || return 1
++	fi
++	LC_ALL=C ls -ldn "$history" 2>/dev/null | awk -v uid="$uid" -v gid="$gid" '
++		NR == 1 && $1 == "drwx------" && $3 == uid && $4 == gid { safe = 1 }
++		END { exit !safe }' || return 1
++	procd_add_jail_mount_rw "$history"
++}
++
+ start_ntpd_instance() {
+ 	local peer
+ 
+@@ -77,6 +103,7 @@
+ 		procd_add_jail_mount "/usr/bin/env"
+ 		procd_add_jail_mount "/usr/bin/jshn"
+ 		procd_add_jail_mount "/bin/ubus"
++		ianus_ntp_history_mount || :
+ 		procd_set_param capabilities /etc/capabilities/ntpd.json
+ 		procd_set_param user ntp
+ 		procd_set_param group ntp
