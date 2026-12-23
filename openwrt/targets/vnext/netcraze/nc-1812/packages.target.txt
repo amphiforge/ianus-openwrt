@@ -1,0 +1,30 @@
+# Ianus integration, local administration and Wi-Fi.
+ianus-vnext-fw4
+ianus-vnext-ru
+getrandom
+dropbear
+luci
+luci-ssl
+luci-app-package-manager
+rpcd-mod-rpcsys
+wpad-basic-mbedtls
+
+# WAN setup through LuCI and netifd.
+luci-proto-ppp
+ppp
+ppp-mod-pppoe
+ppp-mod-pppol2tp
+ppp-mod-pptp
+resolveip
+xl2tpd
+
+# Netcraze NC-1812 device packages and USB CDC Ethernet.
+kmod-mt7996e
+kmod-mt7992-firmware
+mt7988-2p5g-phy-firmware
+mt7988-wo-firmware
+kmod-usb3
+kmod-mii
+kmod-usb-net
+kmod-usb-net-cdc-ether
+usb-modeswitch

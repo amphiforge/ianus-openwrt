@@ -64,8 +64,8 @@ if [[ -n "$cache" ]]; then
 fi
 
 revision=r33051-f5dae5ece4
-release=1.0.0
-ianus_apk_version=1.0.0-r1
+release=1.0.1
+ianus_apk_version=1.0.1-r1
 profile=tplink_archer-c6u-v1
 image_id=ianus-c6u-eu-v1
 version_code=$revision-$image_id
@@ -224,7 +224,7 @@ stage_target() {
     grep -Fxq "PKG_VERSION:=${ianus_apk_version%-*}" "$local_packages/ianus-v1/Makefile" &&
         grep -Fxq "PKG_RELEASE:=${ianus_apk_version##*-r}" "$local_packages/ianus-v1/Makefile" ||
         fail "expected Ianus package version $ianus_apk_version"
-    grep -Fxq 'PKG_RELEASE:=3' "$local_packages/ianus-vnext-ru/Makefile" || fail 'expected RU package release 3'
+    grep -Fxq 'PKG_RELEASE:=4' "$local_packages/ianus-vnext-ru/Makefile" || fail 'expected RU package release 4'
 
     cp -a "$target/files" files
     find files -type d -exec chmod 0755 {} +
@@ -344,7 +344,7 @@ basename=openwrt-$image_id-ramips-mt7621-$profile
 image=$basename-squashfs-sysupgrade.bin
 manifest=$basename.manifest
 apk_name=ianus-vnext-$ianus_apk_version.apk
-ru_apk_name=ianus-vnext-ru-1-r3.apk
+ru_apk_name=ianus-vnext-ru-1-r4.apk
 manifest_package() {
     awk -v package="$1" -v version="$2" '
         $1 == package { ++found; if (NF != 3 || $2 != "-" || $3 != version) bad=1 }
@@ -352,7 +352,7 @@ manifest_package() {
     ' "$bin_dir/$manifest" || fail "manifest version differs for $1"
 }
 manifest_package ianus-vnext "$ianus_apk_version"
-manifest_package ianus-vnext-ru 1-r3
+manifest_package ianus-vnext-ru 1-r4
 manifest_package busybox 1.37.0-r7
 manifest_package dnsmasq 2.93-r1
 

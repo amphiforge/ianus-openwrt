@@ -203,11 +203,7 @@ def verify(args, checker, rootfs_checker, scratch):
     kernel = check_profile(output, checker, len(data), image_hash)
     check_awg_sources(output)
 
-    signature = {"status": "NOT_CHECKED"}
-    if args.signature is not None:
-        signed_image = scratch / "image.bin"
-        signed_image.write_bytes(data)
-        signature = {"status": "VERIFIED", **checker["signature_receipt"](args, signed_image, scratch)}
+    signature = checker["signature_receipt"](args, data, scratch)
     tar_end, firmware = checker["split_metadata"](data)
     checker["extract_payloads"](data, tar_end, scratch)
     fit, squashfs = scratch / "kernel.fit", scratch / "rootfs.squashfs"
@@ -237,22 +233,12 @@ def main():
         "Requires Python 3.11+, fdtget (device-tree-compiler), and unsquashfs. "
         "Detached signature verification additionally requires OpenSSL 3."))
     parser.add_argument("output", type=Path, help="directory exported by build-ax55")
-    parser.add_argument("--image-sha256", help="trusted SHA-256 of the current sysupgrade image")
-    parser.add_argument("--signature", type=Path, help="detached Ed25519 signature")
-    parser.add_argument("--public-key", type=Path, help="Ed25519 public key in PEM form")
-    parser.add_argument("--public-key-sha256", help="trusted SHA-256 of the public SPKI in DER form")
-    args = parser.parse_args()
-    if args.image_sha256 is not None and not re.fullmatch(r"[a-f0-9]{64}", args.image_sha256):
-        parser.error("--image-sha256 must be 64 lowercase hexadecimal digits")
-    signing = (args.signature, args.public_key, args.public_key_sha256)
-    if any(signing):
-        if not all(signing) or not re.fullmatch(r"[a-f0-9]{64}", args.public_key_sha256):
-            parser.error("provide the signature, public key and 64-digit trusted public-key SHA-256 together")
+    checker = runpy.run_path(str(TARGET / "build/check-sysupgrade.py"))
+    args = checker["parse_verification_args"](parser, require_image_hash=False)
     tools = ("fdtget", "unsquashfs", "openssl") if args.signature is not None else ("fdtget", "unsquashfs")
     for tool in tools:
         if shutil.which(tool) is None:
             parser.exit(1, f"FAIL AX55 offline verification: {tool} is missing\n")
-    checker = runpy.run_path(str(TARGET / "build/check-sysupgrade.py"))
     rootfs_checker = runpy.run_path(str(TARGET / "build/check-rootfs.py"))
     try:
         with tempfile.TemporaryDirectory(prefix="ianus-verify-ax55-") as directory:

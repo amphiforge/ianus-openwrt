@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=ianus-vnext-ru
 PKG_VERSION:=1
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 PKG_LICENSE:=MIT AND CC0-1.0
 PKG_LICENSE_FILES:=LICENSE.ianus data/ru-ipv4.LICENSE
 

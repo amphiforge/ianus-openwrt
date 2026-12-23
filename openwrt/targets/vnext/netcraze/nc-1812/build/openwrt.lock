@@ -1,0 +1,15 @@
+openwrt https://github.com/openwrt/openwrt.git 64900e756efa667774214f9c6b17c113222e01f7
+build/feeds.lock 037f68494e8cf059f7cb49dbce7e0f73a3da4db1e73b2b8b7477ff2d2676f40b
+openwrt/targets/vnext/tp-link/archer-c6u-v1/build/busybox-package.patch 90833f3b956820ba9e4a3db94d3b3bdac0cf885518894809b17645f830c9b164
+openwrt/targets/vnext/tp-link/archer-c6u-v1/build/prepare-busybox.sh 1a8d2779b6ad3e3c27f71560646fde5a2b13ec77881d9cf17d854cb56cd6bef8
+openwrt/targets/vnext/tp-link/archer-c6u-v1/build/busybox-1.37.0-ntp-history.patch 256e2989ad0d920b905952c5ec685a7c246d2fb46eae83f5f474e017c74eccab
+files/etc/uci-defaults/91-ianus-http-lan d722c0db8abeccab534c1d4b5dd8b7b14f6a020b73093735ba4cea33100dd909
+openwrt/targets/vnext/tp-link/archer-ax55-v1/build/dnsmasq-2.93-ordered-failover.patch da10a971206c9fbfe9b1ff6423aa5756718993b4928c61484f61c6708eed0c6d
+openwrt/targets/vnext/tp-link/archer-ax55-v1/files/etc/board.d/99-ianus-ax55-access d7ad525a85cb02c1d1997508ec55eb9423ddc56a74d1d1e8ce363f0d0c02009a
+dl/amneziawg-1.0.20260611.tar.zst 8a3a5a7e7248fd62fc4173d3c7d2720cedd4ed71d0ce87eecc0b56e12d0ba249
+dl/amneziawg-tools-1.0.20260618.2.tar.zst 45ad388fd9da0dc40bd0c7c977f3275b6d9f582fc25276a710ac219964831526
+vnext/datasets/ru-ipv4.txt 4da1f3882b270c090034762cb2ebe967c9bc593164eb5bb76433eda623b1dd61
+vnext/datasets/ru-ipv4.manifest.json cd72665c4e4c4d37f3de1cf7f77fa8fc6ee5acc6b56e67d6d9d46db1a3acdc28
+vendor/jansson/source.tar.gz.b64 5d7e03ec6f9eba1824381c7144d73e1caa06c857957af503def2a951f533c4b4
+vendor/jansson/ianus.patch f1b1a7e2981626f56380c082b4fa3565f9f21b16ccceee6052e607c6d18e0cd4
+vendor/ru/LICENSE.data a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499

@@ -6,6 +6,8 @@
 
 board_config_update
 ucidef_set_interface lan ipaddr '192.168.77.1' netmask '255.255.255.0'
-# Configure the initial administrator password verifier.
-ucidef_set_root_password_hash '$6$ianusax55v1$pqEPk5MkAOnc.AWjE7PTWMPe.30em6UT9uIChPtGRBZyrLeHQkkK3gKkQs6mZAyTvFRLgQa9lNOhd5rduWRaX1'
+# Leave restored or locked accounts untouched.
+if grep -q '^root::' /etc/shadow; then
+ucidef_set_root_password_hash '$6$NeqkVAzBmRqsOenb$xDu7DeclSqkAYFc.CETsUZH0vy25B/FXvc6yLDA4o75VZoEyCtYc5dblvwkeOXopHBUkr1ASG57YdpcZ80f/d0'
+fi
 board_config_flush

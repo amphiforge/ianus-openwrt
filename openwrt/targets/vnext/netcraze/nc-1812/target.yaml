@@ -1,0 +1,35 @@
+schema_version: 1
+id: nc-1812
+vendor: netcraze
+model: Netcraze Ultra NC-1812
+status: experimental
+uses_profile: v1-split-routing
+
+openwrt:
+  version: "25.12.6"
+  revision: r33311-981c978eff
+  target: mediatek/filogic
+  profile: netcraze_nc-1812
+  arch_packages: aarch64_cortex-a53
+  supported_devices:
+    - "netcraze,nc-1812"
+  build_method: buildroot
+
+artifacts:
+  image_prefix: openwrt-ianus-nc-1812-mediatek-filogic-netcraze_nc-1812
+  image_type: sysupgrade
+  image_size_limit_bytes: 235405312
+  kernel_size_limit_bytes: 6291456
+
+resources:
+  flash_bytes: 268435456
+  ram_bytes: 1073741824
+
+support:
+  mode: absent
+  transport: none
+
+notes:
+  install_path: "Compatible OpenWrt sysupgrade only. Verify SPI NAND and recovery before writing."
+  runtime_lineage: "Ianus v1 controller and executor from package ianus-vnext."
+  modem: "USB CDC Ethernet with usb-modeswitch. Requires separate hardware verification."

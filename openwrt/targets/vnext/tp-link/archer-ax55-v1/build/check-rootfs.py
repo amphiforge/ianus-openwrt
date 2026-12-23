@@ -11,7 +11,7 @@ import sys
 
 TARGET = Path(__file__).resolve().parents[1]
 ROOT = TARGET.parents[4]
-RELEASE = "1.0.0"
+RELEASE = "1.0.1"
 NTP_HISTORY_SOCKET = b"/tmp/ianus-ntp/history.sock\0"
 IANUS_CONFIG = "etc/config/ianus"
 DATASET = "usr/share/ianus-vnext/datasets"
@@ -26,9 +26,9 @@ PACKAGE_VERSIONS = {
     "dnsmasq": "2.93-r12",
     "amneziawg-tools": "1.0.20260618.2-r1",
     "kmod-amneziawg": "6.18.64.1.0.20260611-r1",
-    "ianus-vnext": "1.0.0-r1",
+    "ianus-vnext": "1.0.1-r1",
     "ianus-vnext-fw4": "1-r1",
-    "ianus-vnext-ru": "1-r3",
+    "ianus-vnext-ru": "1-r4",
     "liblucihttp-ucode": "2023.03.15~9b5b683f-r1",
     "liblucihttp0": "2023.03.15~9b5b683f-r1",
     "rpcd": "2026.10.28~469d7852-r1",

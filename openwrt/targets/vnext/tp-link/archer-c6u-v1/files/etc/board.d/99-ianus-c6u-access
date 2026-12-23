@@ -7,5 +7,9 @@
 # Keep the MT7621 board's native DSA ports, WAN and factory MAC mapping.
 board_config_update
 ucidef_set_interface lan ipaddr '192.168.77.1' netmask '255.255.255.0'
+# Leave restored or locked accounts untouched.
+if grep -q '^root::' /etc/shadow; then
 # IANUS_V1_INITIAL_LOGIN
+    :
+fi
 board_config_flush

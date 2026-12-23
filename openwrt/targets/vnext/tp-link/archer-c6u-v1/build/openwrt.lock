@@ -5,7 +5,7 @@ build/prepare-busybox.sh 1a8d2779b6ad3e3c27f71560646fde5a2b13ec77881d9cf17d854cb
 build/busybox-1.37.0-ntp-history.patch 256e2989ad0d920b905952c5ec685a7c246d2fb46eae83f5f474e017c74eccab
 files/etc/uci-defaults/92-ianus-c6u-wifi 2bc36be08eaed2a26fc32159322c524eaac678c15536a70c770f9f3ac7ab67e7
 openwrt/targets/vnext/tp-link/archer-ax55-v1/build/dnsmasq-2.93-ordered-failover.patch da10a971206c9fbfe9b1ff6423aa5756718993b4928c61484f61c6708eed0c6d
-openwrt/targets/vnext/tp-link/archer-ax55-v1/files/etc/board.d/99-ianus-ax55-access d8c15a22454cfdd6d0248f84f6050f7c976a230343b1d666e9b85b9fecc82731
+openwrt/targets/vnext/tp-link/archer-ax55-v1/files/etc/board.d/99-ianus-ax55-access d7ad525a85cb02c1d1997508ec55eb9423ddc56a74d1d1e8ce363f0d0c02009a
 dl/amneziawg-1.0.20260611.tar.zst 8a3a5a7e7248fd62fc4173d3c7d2720cedd4ed71d0ce87eecc0b56e12d0ba249
 dl/amneziawg-tools-1.0.20260618.2.tar.zst 45ad388fd9da0dc40bd0c7c977f3275b6d9f582fc25276a710ac219964831526
 vnext/datasets/ru-ipv4.txt 4da1f3882b270c090034762cb2ebe967c9bc593164eb5bb76433eda623b1dd61

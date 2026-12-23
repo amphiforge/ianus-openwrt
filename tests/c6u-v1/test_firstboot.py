@@ -155,12 +155,17 @@ class FirstBoot(unittest.TestCase):
     def board(self, case, expected):
         script = self.script("board.d/99-ianus-c6u-access")
         self.assertEqual(script.count("# IANUS_V1_INITIAL_LOGIN"), 1)
-        script = script.replace(". /lib/functions/uci-defaults.sh", ":")
+        script = script.replace(". /lib/functions/uci-defaults.sh", ":").replace("/etc/shadow", "./shadow")
         self.run_script(script.replace("# IANUS_V1_INITIAL_LOGIN", "echo provision"), case, expected)
 
     def test_board_access(self):
-        self.board("normal", ["update", "lan ipaddr 192.168.77.1 netmask 255.255.255.0",
+        self.board("empty", ["update", "lan ipaddr 192.168.77.1 netmask 255.255.255.0",
                               "provision", "flush"])
+
+    def test_board_preserves_credentials(self):
+        for case in ("normal", "locked"):
+            with self.subTest(case=case):
+                self.board(case, ["update", "lan ipaddr 192.168.77.1 netmask 255.255.255.0", "flush"])
 
     def test_board_mismatch(self):
         self.board("wrong_board", [])

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify a signed AX55 sysupgrade and inspect the exact FIT and SquashFS it carries."""
+"""Check an AX55 sysupgrade, its FIT and SquashFS, and an optional Ed25519 signature."""
 
 import argparse
 import hashlib
@@ -21,7 +21,7 @@ REVISION = "r38511-6bd48701ef"
 KERNEL = "6.18.64"
 CONFIG = "config@mp03.3"
 ROOT_ARGUMENT = "root=/dev/ubiblock0_1"
-RELEASE = "1.0.0"
+RELEASE = "1.0.1"
 PATCH_MARKER = b"SerDes brought up after %s link up\n\0"
 AUTOLOAD = "42-dsa-rtl8365mb"
 
@@ -55,13 +55,34 @@ def run(tool, args, failure):
         raise CheckError(f"{failure} ({tool})") from None
 
 
-def signature_receipt(args, image, scratch):
+def parse_verification_args(parser, *, require_image_hash):
+    parser.add_argument("--image-sha256", required=require_image_hash, help="trusted SHA-256 of the sysupgrade image")
+    signing = parser.add_argument_group("detached signature", "For signed releases supply all three options.")
+    signing.add_argument("--signature", type=Path, help="detached Ed25519 signature")
+    signing.add_argument("--public-key", type=Path, help="Ed25519 public key in PEM form")
+    signing.add_argument("--public-key-sha256", help="trusted SHA-256 of the public SPKI in DER form")
+    args = parser.parse_args()
+    supplied = (args.signature is not None, args.public_key is not None, args.public_key_sha256 is not None)
+    if any(supplied) and not all(supplied):
+        parser.error("--signature, --public-key and --public-key-sha256 must be given together")
+    for digest in (args.image_sha256, args.public_key_sha256):
+        if digest is not None and not re.fullmatch(r"[0-9a-f]{64}", digest):
+            parser.error("SHA-256 inputs must be 64 lowercase hexadecimal digits")
+    return args
+
+
+def signature_receipt(args, data, scratch):
+    if args.signature is None:
+        return {"status": "NOT_CHECKED", "verified": False, "mode": "unsigned-build",
+                "note": "No detached signature supplied. SHA-256 does not authenticate the publisher."}
     der = run("openssl", ("pkey", "-pubin", "-in", args.public_key, "-outform", "DER"),
               "could not read the public key")
     require(len(der) == 44 and der.startswith(ED25519_SPKI_PREFIX), "expected an Ed25519 public key")
     require(sha256(der) == args.public_key_sha256, "unexpected public key SHA-256")
     signature = args.signature.read_bytes()
     require(len(signature) == 64, "invalid Ed25519 signature size")
+    image = scratch / "image.bin"
+    image.write_bytes(data)
     public_key = scratch / "public.der"
     signature_copy = scratch / "image.sig"
     public_key.write_bytes(der)
@@ -69,7 +90,7 @@ def signature_receipt(args, image, scratch):
     run("openssl", ("pkeyutl", "-verify", "-rawin", "-pubin", "-keyform", "DER", "-inkey",
                     public_key, "-sigfile", signature_copy, "-in", image),
         "image signature did not verify")
-    return {"algorithm": "Ed25519", "public_key_spki_sha256": sha256(der),
+    return {"status": "VERIFIED", "algorithm": "Ed25519", "public_key_spki_sha256": sha256(der),
             "detached_signature_sha256": sha256(signature), "verified": True}
 
 
@@ -223,9 +244,7 @@ def check(args, scratch):
     require(16 < len(data) <= SLOT_BYTES, "firmware image size is invalid")
     image_hash = sha256(data)
     require(image_hash == args.image_sha256, "unexpected firmware image SHA-256")
-    copy = scratch / "image.bin"
-    copy.write_bytes(data)
-    signature = signature_receipt(args, copy, scratch)
+    signature = signature_receipt(args, data, scratch)
     tar_end, metadata = split_metadata(data)
     extract_payloads(data, tar_end, scratch)
     fit, squashfs = scratch / "kernel.fit", scratch / "rootfs.squashfs"
@@ -244,17 +263,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
     parser.add_argument("--release", choices=(RELEASE,), default=RELEASE, help="expected IANUS_RELEASE value")
-    parser.add_argument("--image-sha256", required=True)
     parser.add_argument("--manifest", type=Path, required=True)
-    parser.add_argument("--signature", type=Path, required=True)
-    parser.add_argument("--public-key", type=Path, required=True, help="Ed25519 public key in PEM form")
-    parser.add_argument("--public-key-sha256", required=True, help="trusted SHA-256 of the public SPKI in DER form")
     parser.add_argument("--extra-reserved-pebs", type=int, default=0, help="additional PEB allowance for the UBI model")
     parser.add_argument("--payloads-dir", type=Path, help="new directory for the verified FIT, DTB and SquashFS")
-    args = parser.parse_args()
-    for digest in (args.image_sha256, args.public_key_sha256):
-        if not re.fullmatch(r"[0-9a-f]{64}", digest):
-            parser.error("SHA-256 inputs must be 64 lowercase hexadecimal digits")
+    args = parse_verification_args(parser, require_image_hash=True)
     if args.extra_reserved_pebs < 0:
         parser.error("the additional PEB allowance must be nonnegative")
     try:

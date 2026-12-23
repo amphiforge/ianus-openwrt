@@ -500,16 +500,26 @@ static bool read_exact(int fd, void *memory, size_t size)
     return read_retry(fd, &extra, 1u) == 0;
 }
 
+static bool manual_ru_board(int fd, off_t size)
+{
+    static const char *const boards[] = { "tplink,archer-ax55-v1\n", "netcraze,nc-1812\n" };
+    char name[32];
+    if (size <= 0 || size > (off_t)sizeof(name) || !read_exact(fd, name, (size_t)size))
+        return false;
+    for (size_t i = 0u; i < sizeof(boards) / sizeof(boards[0]); ++i) {
+        if (strlen(boards[i]) == (size_t)size && memcmp(name, boards[i], (size_t)size) == 0)
+            return true;
+    }
+    return false;
+}
+
 static bool supports_manual_ru_dataset(void)
 {
-    static const char expected[] = "tplink,archer-ax55-v1\n";
-    char name[sizeof(expected) - 1u];
     struct stat identity;
     const int fd = open("/tmp/sysinfo/board_name", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) return false;
     const bool match = fstat(fd, &identity) == 0 && S_ISREG(identity.st_mode) && identity.st_uid == 0u &&
-        (identity.st_mode & 0022u) == 0u && read_exact(fd, name, sizeof(name)) &&
-        memcmp(name, expected, sizeof(name)) == 0;
+        (identity.st_mode & 0022u) == 0u && manual_ru_board(fd, identity.st_size);
     return close(fd) == 0 && match;
 }
 

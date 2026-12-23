@@ -25,10 +25,14 @@ case "${1:---help}" in
         [[ $# == 1 ]] || fail '--list takes no arguments'
         printf '%s\t%s\n' ax55-eu-v1 'TP-Link Archer AX55 EU v1'
         printf '%s\t%s\n' c6u-eu-v1 'TP-Link Archer C6U EU v1'
+        printf '%s\t%s\n' m3000-v1 'Cudy M3000 EU2.0 (RTL8221B, stock U-Boot)'
+        printf '%s\t%s\n' nc-1812 'Netcraze Ultra NC-1812 (USB/LTE)'
         exit 0
         ;;
     ax55-eu-v1) model=$1; recipe=ax55; shift ;;
     c6u-eu-v1) model=$1; recipe=c6u; shift ;;
+    m3000-v1) model=$1; recipe=m3000; shift ;;
+    nc-1812) model=$1; recipe=nc1812; shift ;;
     *) fail "unknown model '$1'; run scripts/build --list" ;;
 esac
 
@@ -56,7 +60,7 @@ done
     fail "$model requires Linux ARM64 (aarch64) and a non-root user; see the README"
 
 missing=()
-for tool in git realpath flock patch make sha256sum "${CC:-cc}" cmake python3 fdtget unsquashfs; do
+for tool in git realpath flock patch install make sha256sum "${CC:-cc}" cmake python3 dtc fdtget unsquashfs; do
     command -v "$tool" >/dev/null || missing+=("$tool")
 done
 if [[ ${#missing[@]} -gt 0 ]]; then

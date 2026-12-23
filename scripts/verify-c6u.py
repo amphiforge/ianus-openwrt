@@ -26,7 +26,7 @@ FEED = ROOT / "openwrt/feeds/ianus"
 C6U = SimpleNamespace(**runpy.run_path(str(TARGET / "build/check-sysupgrade.py")))
 require = C6U.require
 ARCH = "mipsel_24kc"
-RELEASE = "1.0.0"
+RELEASE = "1.0.1"
 CANDIDATE = "ianus-c6u-eu-v1"
 VERSION_CODE = f"{C6U.REVISION}-{CANDIDATE}"
 PREFIX = f"openwrt-{CANDIDATE}-ramips-mt7621-{C6U.PROFILE}"
@@ -34,7 +34,7 @@ IMAGE = PREFIX + "-squashfs-sysupgrade.bin"
 MANIFEST = PREFIX + ".manifest"
 FAILOVER = "dnsmasq-2.93-ordered-failover.patch"
 APK = f"ianus-vnext-{RELEASE}-r1.apk"
-RU_APK = "ianus-vnext-ru-1-r3.apk"
+RU_APK = "ianus-vnext-ru-1-r4.apk"
 EXPORT = {
     IMAGE, MANIFEST, APK, RU_APK, "config.buildinfo", "version.buildinfo", "feeds.buildinfo",
     "profiles.json", FAILOVER, "native-apk-sha256.txt", "native-apk-files.sha256",
@@ -160,7 +160,7 @@ def check_manifest(path, abi):
         packages[match[1]] = match[2]
     expected = {
         "kernel": abi, "ianus-vnext": RELEASE + "-r1", "ianus-vnext-fw4": "1-r1",
-        "ianus-vnext-ru": "1-r3", "kmod-amneziawg": C6U.KERNEL + ".1.0.20260611-r1",
+        "ianus-vnext-ru": "1-r4", "kmod-amneziawg": C6U.KERNEL + ".1.0.20260611-r1",
         "amneziawg-tools": "1.0.20260618.2-r1", "busybox": "1.37.0-r7",
         "dnsmasq": "2.93-r1", "ip-full": "6.18.0-r2", "nftables-json": "1.1.6-r2",
         "firewall4": "2025.03.17~b6e51575-r2", "wpad-basic-mbedtls": "2025.08.26~ca266cc2-r1",

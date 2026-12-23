@@ -1,0 +1,13 @@
+#!/bin/sh
+. /lib/functions/uci-defaults.sh
+[ "$(board_name)" = 'cudy,m3000-v1' ] || exit 0
+
+# Keep the board-specific switch and WAN configuration.
+board_config_update
+ucidef_set_interface lan ipaddr '192.168.77.1' netmask '255.255.255.0'
+# Never replace a password restored from an earlier installation.
+if grep -q '^root::' /etc/shadow; then
+# IANUS_V1_INITIAL_LOGIN
+    :
+fi
+board_config_flush

@@ -1,0 +1,27 @@
+schema_version: 1
+id: m3000-v1
+vendor: cudy
+model: Cudy M3000
+hardware_revision: EU2.0 RTL8221B stock U-Boot
+status: experimental
+uses_profile: v1-split-routing
+openwrt:
+  version: "25.12.5"
+  revision: r33051-f5dae5ece4
+  target: mediatek/filogic
+  profile: cudy_m3000-v1
+  arch_packages: aarch64_cortex-a53
+  build_method: buildroot
+  supported_devices:
+    - "cudy,m3000-v1"
+    - R37
+artifacts:
+  image_prefix: openwrt-ianus-m3000-v1-mediatek-filogic-cudy_m3000-v1
+  image_type: sysupgrade
+  slot_size_bytes: 67108864
+support:
+  mode: absent
+  transport: none
+notes:
+  install_path: "Compatible OpenWrt sysupgrade only, RTL8221B with stock U-Boot. Excludes ubootmod and YT8821."
+  runtime_lineage: "Ianus v1 controller and executor from package ianus-vnext."

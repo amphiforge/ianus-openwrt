@@ -1,7 +1,8 @@
 #!/bin/sh
 # AX55 input check for the PR #25153 initramfs. Obtain the expected image
-# and initramfs module digests from trusted build records. Verify the detached
-# image signature on the PC before transferring the image.
+# and initramfs module digests from trusted build records. Check the image
+# size and SHA-256 on the PC before transfer. A detached signature is optional.
+# For signed releases, verify it with the trusted key before transfer.
 # A successful router check confirms the observed prewrite conditions.
 # Update, reset, boot and recovery require their own evidence. Obtain explicit
 # operator consent before writing the image.

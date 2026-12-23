@@ -1,0 +1,423 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 022
+export LC_ALL=C
+
+usage() {
+    cat <<'HELP'
+Usage: scripts/build-m3000 [--prepare-only] BUILD_DIR OUTPUT_DIR [JOBS]
+
+Prepare a dedicated Linux ARM64 OpenWrt Buildroot and build the M3000 EU2.0 RTL8221B
+sysupgrade image. Use an empty BUILD_DIR or one successfully prepared by this
+script with the same source inputs. OUTPUT_DIR must not exist.
+--prepare-only stops after feed installation and config validation.
+
+IANUS_OPENWRT_MIRROR_DIR can supply local Git repositories named openwrt,
+packages, luci, routing, telephony and video. IANUS_DL_CACHE can supply
+download archives to copy into the Buildroot without changing the cache.
+HELP
+}
+
+fail() {
+    printf 'M3000 build: %s\n' "$*" >&2
+    exit 2
+}
+
+prepare_only=no
+case "${1:-}" in
+    --help|-h) usage; exit 0 ;;
+    --prepare-only) prepare_only=yes; shift ;;
+esac
+if [[ $# -lt 2 || $# -gt 3 ]]; then usage >&2; exit 2; fi
+jobs=${3:-6}
+[[ $jobs =~ ^[1-9][0-9]*$ ]] || fail 'JOBS must be a positive integer'
+[[ $(uname -s) == Linux && $(uname -m) == aarch64 && $EUID -ne 0 ]] ||
+    fail 'use a non-root Linux ARM64 builder'
+for tool in git realpath flock patch make python3 sha256sum install; do
+    command -v "$tool" >/dev/null || fail "missing host tool $tool"
+done
+
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+target_rel=openwrt/targets/vnext/cudy/m3000-v1
+target=$repo/$target_rel
+lock=$target/build/openwrt.lock
+feeds=$target/build/feeds.lock
+apk_inventory=$target/verification/ianus-apk-files.txt
+[[ -s "$apk_inventory" ]] || fail 'missing Ianus APK file inventory'
+buildroot=$(realpath -m -- "$1")
+output=$(realpath -m -- "$2")
+[[ "$buildroot" != / && "$buildroot" != "$repo" && "$repo/" != "$buildroot/"* &&
+   "$output/" != "$buildroot/"* && "$buildroot/" != "$output/"* ]] ||
+    fail 'use a dedicated Buildroot and a separate output directory'
+[[ ! -e "$output" && ! -L "$output" && ! -L "$2" ]] || fail 'OUTPUT_DIR already exists'
+mirror=${IANUS_OPENWRT_MIRROR_DIR:-}
+cache=${IANUS_DL_CACHE:-}
+if [[ -n "$mirror" ]]; then
+    mirror=$(realpath -e -- "$mirror") || fail 'Git mirror directory unavailable'
+    [[ -d "$mirror" && "$mirror/" != "$buildroot/"* && "$buildroot/" != "$mirror/"* ]] ||
+        fail 'Git mirror directory must be outside the Buildroot'
+fi
+if [[ -n "$cache" ]]; then
+    cache=$(realpath -e -- "$cache") || fail 'download cache unavailable'
+    [[ -d "$cache" && "$cache/" != "$buildroot/"* && "$buildroot/" != "$cache/"* ]] ||
+        fail 'download cache must be outside the Buildroot'
+fi
+
+revision=r33051-f5dae5ece4
+release=1.0.1
+ianus_apk_version=1.0.1-r1
+profile=cudy_m3000-v1
+image_id=ianus-m3000-v1
+version_code=$revision-$image_id
+busybox=package/utils/busybox/Makefile
+# The 25.12.5 BusyBox recipe uses its sibling NTP patch and helper.
+busybox_dir=openwrt/targets/vnext/tp-link/archer-c6u-v1/build
+busybox_inputs=("$busybox_dir"/{busybox-package.patch,prepare-busybox.sh,busybox-1.37.0-ntp-history.patch})
+public_target=openwrt/targets/vnext/tp-link/archer-ax55-v1
+access_input=$public_target/files/etc/board.d/99-ianus-ax55-access
+dnsmasq_input=$public_target/build/dnsmasq-2.93-ordered-failover.patch
+dnsmasq_patch=package/network/services/dnsmasq/patches/990-ianus-ordered-failover.patch
+local_packages=package/ianus-m3000
+awg_tools_archive=amneziawg-tools-1.0.20260618.2.tar.zst
+awg_tools_vendor=$repo/vendor/amneziawg-tools/$awg_tools_archive
+stamp=.ianus-m3000-prepared
+awk 'NR == 1 { exit !(NF == 3 && $1 == "openwrt") }' "$lock" ||
+    fail 'invalid OpenWrt lock'
+read -r _ openwrt_url openwrt_commit < "$lock"
+[[ "$openwrt_commit" =~ ^[a-f0-9]{40}$ && "$openwrt_url" == https://* ]] ||
+    fail 'invalid OpenWrt URL or revision'
+
+locked_sha() {
+    awk -v file="$1" '$1 == file && NF == 2 { sha=$2; ++n }
+        END { if (n != 1 || length(sha) != 64 || sha !~ /^[0-9a-f]+$/) exit 1; print sha }' "$lock"
+}
+
+verify_sha() {
+    local actual
+    actual=$(sha256sum < "$2") || fail "cannot read $2"
+    [[ "${actual%% *}" == "$1" ]] || fail "checksum mismatch for $2"
+}
+
+from_lock() {
+    local expected
+    expected=$(locked_sha "$1") || fail "missing checksum for $1"
+    verify_sha "$expected" "$2"
+}
+
+from_lock build/feeds.lock "$feeds"
+for input in "${busybox_inputs[@]}" "$dnsmasq_input" "$access_input" vnext/datasets/ru-ipv4.txt vnext/datasets/ru-ipv4.manifest.json \
+    vendor/jansson/source.tar.gz.b64 vendor/jansson/ianus.patch vendor/ru/LICENSE.data; do
+    from_lock "$input" "$repo/$input"
+done
+from_lock "dl/$awg_tools_archive" "$awg_tools_vendor"
+
+roots=()
+while IFS= read -r package; do
+    [[ "$package" =~ ^[a-zA-Z0-9_+-]+$ ]] || fail "invalid package root $package"
+    roots+=("$package")
+done < <(awk '!/^([[:space:]]*$|[[:space:]]*#)/ { print $1 }'     "$target/packages.generated.txt" "$target/packages.target.txt")
+[[ ${#roots[@]} -gt 0 ]] || fail 'no package roots selected'
+
+fingerprint() {
+    {
+        find "$@" -printf '%p\t%y\t%m\t%l\0' | sort -z
+        find "$@" -type f -print0 | sort -z | xargs -0r sha256sum --
+    } | sha256sum | cut -d ' ' -f 1
+}
+
+source_pin=$(
+    cd "$repo" && fingerprint scripts/build-m3000 "$target_rel/files" \
+        "$target_rel"/build/{openwrt.lock,feeds.lock} "${busybox_inputs[@]}" "$access_input" \
+        "$dnsmasq_input" "$target_rel/verification/ianus-apk-files.txt" \
+        "$target_rel"/{config.generated.seed,packages.generated.txt,packages.target.txt} \
+        openwrt/feeds/ianus/{amneziawg,amneziawg-tools,ianus-v1,ianus-vnext-fw4,ianus-vnext-ntp,ianus-vnext-ru} \
+        vendor/{amneziawg-tools,jansson,ru} vnext/{adapters/openwrt,core,datasets,luci,openwrt}
+) || fail 'cannot fingerprint Ianus build inputs'
+
+mkdir -p -- "$buildroot"
+cd -- "$buildroot"
+[[ ! -L .ianus-m3000.lock ]] || fail 'Buildroot lock must not be a symlink'
+exec 9>>.ianus-m3000.lock
+flock -n 9 || fail 'another build holds this Buildroot lock'
+
+export IANUS_V1_SOURCE_ROOT=$repo
+export IANUS_VNEXT_SOURCE_DIR=$repo
+run_make() {
+    make "$@" REVISION="$revision" VERSION_CODE="$version_code" EXTRA_IMAGE_NAME="$image_id"
+}
+
+clone_pinned() {
+    local name=$1 source=$2 commit=$3 dest=$4
+    if [[ -n "$mirror" ]]; then
+        source=$mirror/$name
+        [[ -d "$source" ]] && git -C "$source" cat-file -e "$commit^{commit}" ||
+            fail "local mirror $name lacks $commit"
+    fi
+    git init -q "$dest"
+    if ! git -C "$dest" fetch --no-tags --depth=1 "$source" "$commit"; then
+        [[ -z "$mirror" ]] || fail "cannot fetch $commit from mirror $name"
+        git -C "$dest" fetch --no-tags "$source" HEAD || fail "cannot fetch source $name"
+    fi
+    git -C "$dest" checkout -q --detach "$commit" || fail "cannot check out pinned $name commit"
+}
+
+read_feed_lock() {
+    local kind name spec commit
+    while read -r kind name spec; do
+        [[ "$kind" == src-git && "$name" =~ ^(packages|luci|routing|telephony|video)$ &&
+            "$spec" == https://*^* ]] || fail 'invalid feed lock'
+        commit=${spec##*^}
+        [[ "$commit" =~ ^[a-f0-9]{40}$ ]] || fail "invalid commit for feed $name"
+        "$@" "$name" "${spec%^*}" "$commit" "feeds/$name"
+    done < "$feeds"
+}
+
+check_feed() {
+    local name=$1 commit=$3 dest=$4
+    [[ "$(git -C "$dest" rev-parse HEAD)" == "$commit" ]] &&
+        git -C "$dest" diff --quiet HEAD -- &&
+        [[ -s "feeds/$name.index" ]] || fail "expected an unchanged indexed feed $name at $commit"
+}
+
+check_config() {
+    grep -Fxq "CONFIG_TARGET_mediatek_filogic_DEVICE_$profile=y" .config ||
+        fail 'M3000 profile was not selected'
+    grep -Fxq "CONFIG_VERSION_CODE=\"$version_code\"" .config ||
+        fail 'M3000 build version was not selected'
+    grep -Fxq 'CONFIG_TARGET_ROOTFS_SQUASHFS=y' .config || fail 'SquashFS was not selected'
+    grep -Fxq 'CONFIG_VERSION_NUMBER="25.12.5"' .config &&
+        grep -Fxq 'CONFIG_VERSION_REPO="https://downloads.openwrt.org/releases/25.12.5"' .config ||
+        fail 'expected OpenWrt 25.12.5 and release feeds'
+    grep -Fxq 'CONFIG_TARGET_ARCH_PACKAGES="aarch64_cortex-a53"' .config ||
+        fail 'expected aarch64_cortex-a53 package ABI'
+    grep -Fxq 'CONFIG_AUTOREMOVE=y' .config || fail 'package build cleanup was not enabled'
+    grep -Fxq 'CONFIG_BUSYBOX_CONFIG_TIMEOUT=y' .config &&
+        grep -Fxq 'CONFIG_BUSYBOX_CONFIG_NTPD=y' .config ||
+        fail 'BusyBox must include timeout for first boot and ntpd for clock history'
+    local package
+    for package in "${roots[@]}" busybox kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware; do
+        grep -Fxq "CONFIG_PACKAGE_$package=y" .config || fail "unresolved package $package"
+    done
+    awk '
+        /^CONFIG_TARGET_mediatek_filogic_DEVICE_.*=y$/ { profiles++ }
+        /^CONFIG_(TARGET_ROOTFS_INITRAMFS|SIGN_FIRMWARE)=y$/ { conflict=1 }
+        /^CONFIG_PACKAGE_(wireguard-tools|kmod-wireguard)=y$/ { conflict=1 }
+        /^CONFIG_PACKAGE_(dnsmasq|wpad)(-[^=]+)?=y$/ &&
+            $0 != "CONFIG_PACKAGE_dnsmasq=y" &&
+            $0 != "CONFIG_PACKAGE_wpad-basic-mbedtls=y" { conflict=1 }
+        END { exit profiles != 1 || conflict }
+    ' .config || fail 'unexpected M3000 image settings or conflicting package selection'
+}
+
+prepared_pin() {
+    fingerprint .config feeds.conf "$busybox" "$dnsmasq_patch" "$local_packages" files
+}
+
+stage_target() {
+    local package lan_defaults
+    mkdir -p "$local_packages"
+    for package in ianus-v1 ianus-vnext-fw4 ianus-vnext-ru amneziawg amneziawg-tools; do
+        [[ -f "$repo/openwrt/feeds/ianus/$package/Makefile" ]] || fail "missing recipe $package"
+        cp -a "$repo/openwrt/feeds/ianus/$package" "$local_packages/"
+    done
+    grep -Fxq "PKG_VERSION:=${ianus_apk_version%-*}" "$local_packages/ianus-v1/Makefile" &&
+        grep -Fxq "PKG_RELEASE:=${ianus_apk_version##*-r}" "$local_packages/ianus-v1/Makefile" ||
+        fail "expected Ianus package version $ianus_apk_version"
+    grep -Fxq 'PKG_RELEASE:=4' "$local_packages/ianus-vnext-ru/Makefile" || fail 'expected RU package release 4'
+
+    grep -Fxq 'PKG_VERSION:=1' "$local_packages/ianus-vnext-fw4/Makefile" &&
+        grep -Fxq 'PKG_RELEASE:=1' "$local_packages/ianus-vnext-fw4/Makefile" ||
+        fail 'expected Ianus fw4 package 1-r1'
+
+    # Only the LAN hook and release marker are part of this overlay.
+    mkdir -p files/etc/board.d
+    install -m 0755 "$target/files/etc/board.d/99-ianus-m3000-access" files/etc/board.d/
+    install -m 0644 "$target/files/etc/ianus_release" files/etc/
+    find files -type d -exec chmod 0755 {} +
+    lan_defaults=files/etc/board.d/99-ianus-m3000-access
+    [[ $(grep -Fxc "ucidef_set_interface lan ipaddr '192.168.77.1' netmask '255.255.255.0'" "$lan_defaults") == 1 ]] ||
+        fail 'unexpected M3000 LAN defaults'
+    printf '%s\n' "IANUS_RELEASE=$release" 'IANUS_CHANNEL=openwrt' \
+        "IANUS_TARGET=$profile" "IANUS_OPENWRT_REVISION=$revision" |
+        cmp -s - files/etc/ianus_release || fail 'unexpected M3000 release metadata'
+    # Import the common initial-login setting without printing or evaluating it.
+    python3 - "$repo/$access_input" "$lan_defaults" <<'PYTHON'
+from pathlib import Path
+import sys
+
+shared, board = map(Path, sys.argv[1:])
+marker = b"# IANUS_V1_INITIAL_LOGIN"
+prefix = b"ucidef_set_root_password_hash "
+defaults = board.read_bytes().splitlines()
+login = [line for line in shared.read_bytes().splitlines() if line.startswith(prefix)]
+if len(login) != 1 or defaults.count(marker) != 1 or any(line.startswith(prefix) for line in defaults):
+    sys.exit("unexpected initial-login settings")
+defaults[defaults.index(marker)] = login[0]
+board.write_bytes(b"\n".join(defaults) + b"\n")
+PYTHON
+    patch --batch --forward --fuzz=0 "$busybox" < "$repo/$busybox_dir/busybox-package.patch" ||
+        fail 'BusyBox recipe patch failed'
+
+    cp "$target/config.generated.seed" .config
+    cat >> .config <<CONFIG
+CONFIG_DEVEL=y
+CONFIG_AUTOREMOVE=y
+CONFIG_BUSYBOX_CUSTOM=y
+CONFIG_BUSYBOX_CONFIG_TIMEOUT=y
+CONFIG_TARGET_ROOTFS_SQUASHFS=y
+# CONFIG_TARGET_ROOTFS_INITRAMFS is not set
+CONFIG_JSON_OVERVIEW_IMAGE_INFO=y
+CONFIG_KERNEL_BUILD_DOMAIN="buildhost"
+CONFIG_KERNEL_BUILD_USER="builder"
+CONFIG_IMAGEOPT=y
+CONFIG_VERSIONOPT=y
+CONFIG_VERSION_NUMBER="25.12.5"
+CONFIG_VERSION_REPO="https://downloads.openwrt.org/releases/25.12.5"
+CONFIG_VERSION_CODE="$version_code"
+# CONFIG_VERSION_FILENAMES is not set
+# CONFIG_VERSION_CODE_FILENAMES is not set
+# CONFIG_PACKAGE_wireguard-tools is not set
+# CONFIG_PACKAGE_kmod-wireguard is not set
+# CONFIG_PACKAGE_dnsmasq-full is not set
+# CONFIG_PACKAGE_dnsmasq-dhcpv6 is not set
+# CONFIG_PACKAGE_nftables-nojson is not set
+CONFIG
+    printf 'CONFIG_PACKAGE_%s=y\n' "${roots[@]}" >> .config
+}
+
+if [[ -f "$stamp" && ! -L "$stamp" ]]; then
+    read -r sealed_source sealed_tree < "$stamp"
+    [[ "$sealed_source" == "$source_pin" && "$sealed_tree" == "$(prepared_pin)" ]] ||
+        fail 'prepared Buildroot inputs changed, use a fresh BUILD_DIR'
+else
+    [[ -z "$(find . -mindepth 1 -maxdepth 1 ! -name '.ianus-m3000.lock' -print -quit)" ]] ||
+        fail 'BUILD_DIR is not empty or prepared by this script'
+    clone_pinned openwrt "$openwrt_url" "$openwrt_commit" .
+    mkdir -p feeds
+    cp "$feeds" feeds.conf
+    read_feed_lock clone_pinned
+    # Feed commits already match the lock. Build the indexes without updating the clones.
+    scripts/feeds update -i -a
+    scripts/feeds install -a
+    grep -Fxq 'LINUX_VERSION-6.12 = .94' target/linux/generic/kernel-6.12 || fail 'expected Linux 6.12.94'
+    grep -Fxq 'PKG_UPSTREAM_VERSION:=2.93' package/network/services/dnsmasq/Makefile || fail 'expected dnsmasq 2.93'
+    install -m 0644 "$repo/$dnsmasq_input" "$dnsmasq_patch"
+    stage_target
+    run_make defconfig
+    check_config
+    sealed_tree=$(prepared_pin) || fail 'cannot fingerprint the prepared Buildroot'
+    printf '%s %s\n' "$source_pin" "$sealed_tree" > "$stamp"
+fi
+
+[[ "$(git rev-parse HEAD)" == "$openwrt_commit" &&
+   "$(git diff --name-only HEAD --)" == "$busybox" ]] ||
+    fail 'prepared OpenWrt checkout differs from the lock'
+from_lock build/feeds.lock feeds.conf
+from_lock "$dnsmasq_input" "$dnsmasq_patch"
+read_feed_lock check_feed
+check_config
+
+mkdir -p dl
+[[ ! -L dl ]] || fail 'Buildroot dl must not be a symlink'
+if [[ ! -e "dl/$awg_tools_archive" && ! -L "dl/$awg_tools_archive" ]]; then
+    cp -- "$awg_tools_vendor" "dl/$awg_tools_archive"
+fi
+[[ ! -L "dl/$awg_tools_archive" ]] || fail 'AWG tools download must not be a symlink'
+from_lock "dl/$awg_tools_archive" "dl/$awg_tools_archive"
+
+if [[ -n "$cache" ]]; then
+    for archive in "$cache"/*; do
+        [[ -f "$archive" && ! -L "$archive" ]] || continue
+        name=${archive##*/}
+        [[ ! -e "dl/$name" && ! -L "dl/$name" ]] || continue
+        cp --reflink=auto -p -- "$archive" "dl/$name"
+    done
+fi
+printf 'M3000 build: prepared %s at %s\n' "$profile" "$buildroot"
+[[ "$prepare_only" == no ]] || exit 0
+
+run_make -j"$jobs" download
+for archive in dl/amneziawg-1.0.20260611.tar.zst dl/amneziawg-tools-1.0.20260618.2.tar.zst; do
+    from_lock "$archive" "$archive"
+done
+run_make -j"$jobs"
+
+bin_dir=bin/targets/mediatek/filogic
+basename=openwrt-$image_id-mediatek-filogic-$profile
+image=$basename-squashfs-sysupgrade.bin
+manifest=$basename.manifest
+apk_name=ianus-vnext-$ianus_apk_version.apk
+ru_apk_name=ianus-vnext-ru-1-r4.apk
+manifest_package() {
+    awk -v package="$1" -v version="$2" '
+        $1 == package { ++found; if (NF != 3 || $2 != "-" || $3 != version) bad=1 }
+        END { exit !(found == 1 && !bad) }
+    ' "$bin_dir/$manifest" || fail "manifest version differs for $1"
+}
+manifest_package ianus-vnext "$ianus_apk_version"
+manifest_package ianus-vnext-ru 1-r4
+manifest_package ianus-vnext-fw4 1-r1
+manifest_package busybox 1.37.0-r7
+manifest_package dnsmasq 2.93-r1
+
+find_apk() {
+    local name=$1 path result=
+    for path in bin/packages/aarch64_cortex-a53/*/"$name" "$bin_dir/packages/$name"; do
+        [[ -s "$path" ]] || continue
+        [[ -z "$result" ]] || cmp -s "$result" "$path" || fail "conflicting copies of $name"
+        result=$path
+    done
+    [[ -n "$result" ]] || fail "missing built APK $name"
+    printf '%s\n' "$result"
+}
+apk=$(find_apk "$apk_name")
+ru_apk=$(find_apk "$ru_apk_name")
+
+output_parent=$(dirname "$output")
+mkdir -p "$output_parent"
+scratch=$(mktemp -d "$buildroot/.ianus-m3000-export.XXXXXX")
+export_stage=
+cleanup() {
+    rm -rf -- "$scratch"
+    if [[ -n "$export_stage" ]]; then rm -rf -- "$export_stage"; fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+export_stage=$(mktemp -d "$output_parent/.ianus-m3000-export.XXXXXX")
+mkdir "$scratch/ianus" "$scratch/ru"
+staging_dir/host/bin/apk --no-network --allow-untrusted extract --destination "$scratch/ianus" "$apk"
+staging_dir/host/bin/apk --no-network --allow-untrusted extract --destination "$scratch/ru" "$ru_apk"
+controller=usr/sbin/ianus-vnext-controller
+ru_helper=usr/libexec/ianus-vnext/ru-dataset
+[[ -s "$scratch/ianus/$controller" && -x "$scratch/ru/$ru_helper" ]] ||
+    fail 'APK controller or RU helper missing'
+cmp -s "$repo/vnext/luci/ianus-view.js" "$scratch/ianus/www/luci-static/resources/view/ianus-vnext.js" ||
+    fail 'APK LuCI view differs from the source'
+cmp -s "$repo/vnext/core/LICENSE.ianus" "$scratch/ianus/usr/share/ianus-vnext/licenses/Ianus.txt" ||
+    fail 'APK Ianus license differs from the source'
+for name in ru-ipv4.txt ru-ipv4.manifest.json; do
+    cmp -s "$repo/vnext/datasets/$name" "$scratch/ru/usr/share/ianus-vnext/datasets/$name" ||
+        fail "APK RU payload differs from the source $name"
+done
+
+for name in "$image" "$manifest" config.buildinfo feeds.buildinfo version.buildinfo profiles.json; do
+    [[ -s "$bin_dir/$name" ]] || fail "missing build output $name"
+    cp "$bin_dir/$name" "$export_stage/"
+done
+cp "$apk" "$ru_apk" "$export_stage/"
+(cd "$scratch/ru" && sha256sum "$ru_helper") > "$export_stage/native-ru-helper.sha256"
+(cd "$scratch/ianus" && find . -type f -print0 | sort -z | xargs -0r sha256sum -- |
+    sed 's#  ./#  #') > "$export_stage/native-apk-files.sha256"
+find "$scratch/ianus" -type f -printf '%P\n' | sort | cmp -s - "$apk_inventory" ||
+    fail 'built Ianus APK file inventory differs'
+cp "$dnsmasq_patch" "$export_stage/${dnsmasq_input##*/}"
+sha256sum dl/amneziawg-1.0.20260611.tar.zst dl/amneziawg-tools-1.0.20260618.2.tar.zst > "$export_stage/awg-source.sha256"
+(
+    cd "$export_stage"
+    sha256sum "$apk_name" > native-apk-sha256.txt
+    sha256sum "$image" "$manifest" "$apk_name" "$ru_apk_name" native-ru-helper.sha256 ./*.buildinfo profiles.json \
+        "${dnsmasq_input##*/}" awg-source.sha256 native-apk-files.sha256 native-apk-sha256.txt > SHA256SUMS
+)
+mv -Tn -- "$export_stage" "$output"
+[[ ! -e "$export_stage" ]] || fail 'OUTPUT_DIR appeared during publication'
+printf 'M3000 build: exported %s\n' "$output"
