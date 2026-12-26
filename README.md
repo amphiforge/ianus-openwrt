@@ -2,7 +2,7 @@
 
 **Один профиль AmneziaWG для всей домашней сети.** Настройте VPN один раз. Телевизору, телефону и ноутбуку отдельные VPN-приложения не нужны.
 
-`v1.0.1` · Только исходники · [Подойдёт ли мой роутер?](#подойдёт-ли-мой-роутер) · [Настройка VPN](#как-подключить-amneziawg-через-luci) · [English](#english)
+[v1.0.1 · Предрелиз](https://github.com/amphiforge/ianus-openwrt/releases/tag/v1.0.1) · [Подойдёт ли мой роутер?](#подойдёт-ли-мой-роутер) · [Сборка и прошивка с ИИ-агентом](docs/agent-quickstart.md) · [Настройка VPN](#как-подключить-amneziawg-через-luci) · [English](#english)
 
 ## Преимущества
 
@@ -35,7 +35,9 @@
 | Cudy M3000 EU2.0 | [Инструкция](openwrt/targets/vnext/cudy/m3000-v1/README.md) | Только Realtek RTL8221B и штатный U-Boot |
 | Netcraze Ultra NC-1812 | [Инструкция](openwrt/targets/vnext/netcraze/nc-1812/README.md) | NAND Fudan FM25G02B. В профиле есть USB/LTE для модемов CDC Ethernet |
 
-Все четыре рецепта готовят образы `sysupgrade` для обновления совместимой версии OpenWrt. Для установки через заводскую веб-панель эти файлы не подходят. В репозитории доступны только исходники. Проверка образов 1.0.1 на устройствах ещё предстоит.
+Все четыре образа `sysupgrade` подходят только для обновления совместимой версии OpenWrt. Через заводскую веб-панель их устанавливать нельзя. [Готовые образы 1.0.1 для тестирования](https://github.com/amphiforge/ianus-openwrt/releases/tag/v1.0.1) прошли офлайн-проверку. Проверка на устройствах ещё предстоит.
+
+**Хотите поручить работу ИИ-агенту?** Скопируйте запрос для [сборки из исходников](docs/agent-quickstart.md#1-сборка) или сразу для [прошивки готовым образом](docs/agent-quickstart.md#2-прошивка). Перенос файла на роутер и саму прошивку вы подтверждаете отдельно.
 
 ## Как подключить AmneziaWG через LuCI
 
@@ -78,7 +80,7 @@
 
 ## English
 
-Ianus is an **AmneziaWG VPN client for your OpenWrt home router** with IPv4 split tunneling and automatic VPN failover. This release contains firmware source code only. After installing the firmware, import your AmneziaWG `.conf` file in LuCI and turn on the VPN. By default, destinations in the bundled list of Russian IPv4 ranges bypass the VPN. Other internet IPv4 traffic uses the tunnel while connected.
+Ianus is an **AmneziaWG VPN client for your OpenWrt home router** with IPv4 split tunneling and automatic VPN failover. The [v1.0.1 pre-release](https://github.com/amphiforge/ianus-openwrt/releases/tag/v1.0.1) includes source code and test images. After installing the firmware, import your AmneziaWG `.conf` file in LuCI and turn on the VPN. By default, destinations in the bundled list of Russian IPv4 ranges bypass the VPN. Other internet IPv4 traffic uses the tunnel while connected.
 
 When Ianus detects a tunnel failure while the internet connection is up, it retries the active profile before trying backups in order. It stays on a working backup when the primary server returns. If all profiles fail, IPv4 traffic may go directly through the ISP while Ianus retries. OpenWrt handles IPv6 separately, so IPv6 may bypass the VPN. **No kill switch.**
 
@@ -98,7 +100,7 @@ Ianus 1.0.1 includes [Linux ARM64 build instructions](#сборка-и-пров�
 
 ## Сборка и проверка
 
-[Как проверить другую модель](#подойдёт-ли-мой-роутер)
+[Быстрый старт с ИИ-агентом](docs/agent-quickstart.md) · [Как проверить другую модель](#подойдёт-ли-мой-роутер)
 
 **AX55 EU v1.** Установка начинается с проверенного OpenWrt PR #25153 initramfs. Нужны SHA‑256 и размер образа из доверенного источника. Если доступна только штатная панель TP-Link, сначала изучите [условия установки и возврата](docs/ax55-operator.md#установка-и-возврат). После установки со сбросом LuCI доступен по `http://192.168.77.1/` через LAN.
 
